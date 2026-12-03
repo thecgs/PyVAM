@@ -6,7 +6,7 @@
     <meta name="description" content="A browser-based multi-GenBank animal mitochondrial genome viewer for PyVAM." />
     <title>PyVAM Web — animal mitochondrial genome viewer</title>
     <link rel="icon" href="ico.svg?v=6" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261021header" />
+    <link rel="stylesheet" href="styles.css?v=20261203startupfix" />
   </head>
   <body>
     <header class="site-header">
@@ -19,13 +19,42 @@
       </div>
     </header>
 
-    <main class="layout">
+    <section id="startup-loading" class="startup-loading" aria-labelledby="loading-title">
+      <div class="loading-card">
+        <div role="status" aria-live="polite">
+          <span id="loading-spinner" class="loading-spinner" aria-hidden="true"></span>
+          <h2 id="loading-title">Preparing PyVAM…</h2>
+          <p id="loading-detail">Loading the renderer. Controls will become available when it is ready.</p>
+        </div>
+        <pre id="startup-log" class="startup-log" aria-label="Runtime loading log"></pre>
+        <label for="runtime-source">Runtime download source</label>
+        <select id="runtime-source">
+          <option value="jsdelivr" selected>jsDelivr (default; automatic Fastly fallback)</option>
+          <option value="fastly">jsDelivr — Fastly</option>
+          <option value="local">Local runtime (requires setup)</option>
+        </select>
+        <button id="switch-runtime-source" type="button">Switch source and reload</button>
+        <button id="reload-runtime" class="primary" type="button" hidden>Reload and try again</button>
+      </div>
+    </section>
+
+    <main id="app-layout" class="layout" inert aria-busy="true">
       <aside class="controls" aria-label="Plot controls">
         <section class="actions primary-actions" aria-label="Rendering actions">
-          <button id="render-button" class="primary" type="button">Render view</button>
-          <button id="download-button" type="button" disabled>Download PyVAM SVG</button>
-          <button id="download-png-button" type="button" disabled>Download PNG (300 dpi)</button>
+          <button id="render-button" class="primary" type="button" disabled>Render view</button>
+          <p class="muted">Choose your settings, then click Render view. Load example draws automatically. Click the render button again while drawing to cancel.</p>
+          <label for="export-dpi">PNG / JPG DPI</label>
+          <select id="export-dpi">
+            <option value="72">72 dpi</option>
+            <option value="150">150 dpi</option>
+            <option value="300" selected>300 dpi</option>
+            <option value="600">600 dpi</option>
+            <option value="1200">1200 dpi</option>
+          </select>
           <button id="download-pdf-button" type="button" disabled>Download PDF</button>
+          <button id="download-button" type="button" disabled>Download SVG</button>
+          <button id="download-png-button" type="button" disabled>Download PNG</button>
+          <button id="download-jpg-button" type="button" disabled>Download JPG</button>
           <button id="cancel-button" class="quiet" type="button" hidden>Cancel current task</button>
           <p id="task-progress" class="task-progress" hidden aria-live="polite"></p>
         </section>
@@ -105,13 +134,16 @@
             <span>Multiple files supported</span>
           </button>
         </div>
-        <div class="accession-heading"><label for="accession-input">NCBI accession IDs</label><button id="load-example" class="example-link" type="button" title="Load 18 example mitogenomes (TAN · Gene order)">Load example</button></div>
+        <div class="accession-heading"><label for="accession-input">NCBI accession IDs</label><button id="load-example" class="example-link" type="button" title="Load 18 example mitogenomes (gggenes · Gene order · ND2 · Force reorientation · Accession labels)">Load example</button></div>
         <textarea id="accession-input" rows="3" placeholder="NC_012920.1&#10;NC_002333.2&#10;or comma-separated"></textarea>
         <button id="add-accessions" type="button">Add NCBI accessions</button>
         <p id="file-summary" class="muted" hidden>No genomes loaded.</p>
         <p class="eyebrow input-files-heading">INPUT GENOMES</p>
         <h2 id="input-title">0 GenBank files</h2>
+        <p class="muted">Edit a filename, then press Enter or leave the field to save. Enable <strong>Use filename as species name</strong> and click <strong>Render view</strong> to apply it.</p>
+        <p class="muted">Drag ↕ or use ↑ ↓ to reorder genomes. Maps follow the list order after you click <strong>Render view</strong>.</p>
         <div id="selected-files" class="selected-files input-files" aria-live="polite">No GenBank files selected.</div>
+        <button id="download-genbanks" class="download-genbanks" type="button" disabled>Download all GenBank (.zip)</button>
         <button id="reset-button" class="quiet clear-files" type="button">Clear files</button>
       </section>
 
@@ -130,11 +162,14 @@
             <p>Your PyVAM maps will appear here.</p>
           </div>
         </div>
-        <p id="rotation-warnings" class="rotation-warnings" role="status" hidden></p>
+        <details id="render-log-panel" class="render-log-panel" hidden open>
+          <summary>Rendering log</summary>
+          <pre id="render-log" role="log" aria-live="polite" aria-relevant="text"></pre>
+        </details>
       </section>
     </main>
 
     <footer>PyVAM Web runs the bundled PyVAM renderer locally through Pyodide. GenBank files remain on your device. <a href="help.html">Help &amp; Tutorial</a> · <a href="https://github.com/thecgs/PyVAM/blob/main/LICENSE.txt" target="_blank" rel="noopener noreferrer">MIT License</a>.</footer>
-    <script type="module" src="app.js?v=20261020hotfix"></script>
+    <script type="module" src="app.js?v=20261203fastly"></script>
   </body>
 </html>

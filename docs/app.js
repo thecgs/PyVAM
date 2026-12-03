@@ -1,11 +1,19 @@
-const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
+const RUNTIME_SOURCES = {
+  jsdelivr: "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/",
+  fastly: "https://fastly.jsdelivr.net/pyodide/v0.27.5/full/",
+  local: new URL("./runtime/", window.location.href).href,
+};
+const requestedSource = new URL(window.location.href).searchParams.get("runtime-source");
+const runtimeSource = Object.hasOwn(RUNTIME_SOURCES, requestedSource) ? requestedSource : "jsdelivr";
+const PYODIDE_URL = RUNTIME_SOURCES[runtimeSource];
+let runtimeSwitchPending = false;
 const PYVAM_FILES = ["config.py", "parserGB.py", "drawMT.py"];
 let PYVAM_VERSION = "v1.0.3";
 let PYVAM_COMMIT = "unknown";
 const EXAMPLE_ACCESSIONS = ["MK804158","MK804156","MK804154","MK804151","MK804150","MK804153","MK804152","MK804164","MK784108","MK804148","MK804159","MK804149","MK804157","MK804155","MK804160","MK804163","MK804162","MK804161"];
 const $ = (s) => document.querySelector(s);
-const el = { files: $("#file-input"), selectedFiles: $("#selected-files"), inputTitle: $("#input-title"), chooseFiles: $("#choose-files"), accessions: $("#accession-input"), addAccessions: $("#add-accessions"), status: $("#runtime-status"), summary: $("#file-summary"), title: $("#plot-title"), note: $("#plot-note"), stats: $("#stats"), plot: $("#plot"), render: $("#render-button"), download: $("#download-button"), downloadPng: $("#download-png-button"), downloadPdf: $("#download-pdf-button"), cancel: $("#cancel-button"), progress: $("#task-progress"), reset: $("#reset-button"), theme: $("#theme"), customColors: $("#custom-colors"), start: $("#start-feature"), labels: $("#show-labels") };
-const state = { pyodide: null, files: [], inputs: [], nextInputId: 0, image: null, options: null, classOverrides: {}, pendingFiles: [], pendingAccessions: [], cancelRequested: false, ncbiController: null, cpThemeDefaultApplied: false };
+const el = { files: $("#file-input"), selectedFiles: $("#selected-files"), inputTitle: $("#input-title"), chooseFiles: $("#choose-files"), accessions: $("#accession-input"), addAccessions: $("#add-accessions"), status: $("#runtime-status"), summary: $("#file-summary"), title: $("#plot-title"), note: $("#plot-note"), stats: $("#stats"), plot: $("#plot"), render: $("#render-button"), download: $("#download-button"), downloadPng: $("#download-png-button"), downloadPdf: $("#download-pdf-button"), downloadJpg: $("#download-jpg-button"), downloadGenbanks: $("#download-genbanks"), cancel: $("#cancel-button"), progress: $("#task-progress"), reset: $("#reset-button"), theme: $("#theme"), customColors: $("#custom-colors"), start: $("#start-feature"), labels: $("#show-labels") };
+const state = { pyodide: null, ready: false, files: [], inputs: [], nextInputId: 0, image: null, options: null, classOverrides: {}, exampleTask: null, cancelRequested: false, ncbiController: null, cpThemeDefaultApplied: false, renderer: null, renderTask: null, exportTask: null, archiveTask: null, figureAvailable: false, renderedView: null, revision: 0 };
 const mode = () => document.querySelector('input[name="view"]:checked').value;
 const status = (text) => { el.status.textContent = text; };
 const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#039;" })[c]);
@@ -76,6 +84,7 @@ def pyvam_render(*args):
 def _pyvam_render(paths_json, view, theme, start, labels, custom_colors_json, options_json):
     # The image comes from PyVAM's public drawing API, not browser-side SVG code.
     paths = json.loads(paths_json)
+    print(f"Drawing {view} view for {len(paths)} genome(s)", flush=True)
     plt.close("all")
     class_colours = json.loads(custom_colors_json)
     # Preserve each PyVAM theme exactly (including RGBA alpha) unless the user
@@ -95,6 +104,7 @@ def _pyvam_render(paths_json, view, theme, start, labels, custom_colors_json, op
         columns = min(3, len(paths)); rows = (len(paths) + columns - 1) // columns
         fig, axes = plt.subplots(rows, columns, subplot_kw={"projection": "polar"}, figsize=(7 * columns, 7 * rows), squeeze=False)
         for index, (path, axis) in enumerate(zip(paths, axes.flat)):
+            print(f"Drawing genome {index + 1}/{len(paths)}: {os.path.basename(path)}", flush=True)
             circos_options = dict(options, show_gene_label=labels,
                                   show_legend=web["show_legend"] and index == len(paths) - 1,
                                   show_GC_circos=web["show_gc_circos"],
@@ -127,16 +137,34 @@ def _pyvam_render(paths_json, view, theme, start, labels, custom_colors_json, op
     except NameError: pass
     _web_figure = fig
     output = "/home/pyvam-output.svg"
+    print("Saving SVG preview…", flush=True)
     fig.savefig(output, format="svg", bbox_inches="tight", dpi=150)
     with open(output, "rb") as handle: return base64.b64encode(handle.read()).decode("ascii")
 
-def pyvam_export(output_format):
+def pyvam_export(output_format, dpi=300):
     if "_web_figure" not in globals(): raise ValueError("render a PyVAM figure before exporting")
     output = f"/home/pyvam-output.{output_format}"
     kwargs = {"format": output_format, "bbox_inches": "tight"}
-    if output_format == "png": kwargs["dpi"] = 300
+    if output_format in ("png", "jpg"): kwargs["dpi"] = dpi
+    if output_format == "jpg": kwargs.update(facecolor="white", transparent=False)
     _web_figure.savefig(output, **kwargs)
     with open(output, "rb") as handle: return base64.b64encode(handle.read()).decode("ascii")
+
+def pyvam_archive(paths_json):
+    import io, zipfile
+    output = io.BytesIO()
+    used = set()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in json.loads(paths_json):
+            name = os.path.basename(path)
+            stem, extension = os.path.splitext(name)
+            number = 2
+            while name.casefold() in used:
+                name = f"{stem} ({number}){extension}"
+                number += 1
+            used.add(name.casefold())
+            archive.write(path, arcname=name)
+    return base64.b64encode(output.getvalue()).decode("ascii")
 `;
 
 function updateAnchorOptions(theme) {
@@ -165,45 +193,127 @@ function populatePyvamOptions(options) {
   colourEditors(el.theme.value);
 }
 
-async function initialise() {
+function applyExampleOptions() {
+  document.querySelector('input[name="view"][value="order"]').checked = true;
+  $("#force-reoriented").checked = true;
+  $("#add-id").checked = true;
+  if (state.options) {
+    el.theme.value = "GGGENES";
+    colourEditors(el.theme.value);
+    el.start.value = "ND2";
+  }
+  updateViewOptions();
+  markPendingRender();
+}
+
+function startupLog(message) {
+  const output = $("#startup-log");
+  output.textContent += `[${new Date().toLocaleTimeString()}] ${String(message)}\n`;
+  output.scrollTop = output.scrollHeight;
+}
+
+async function startupStage(message, operation, timeoutMs = 120000) {
+  status(message);
+  $("#loading-detail").textContent = message;
+  startupLog(message);
+  let timer;
   try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${message} Timed out after ${timeoutMs / 1000}s. Check access to ${PYODIDE_URL}`)), timeoutMs);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+async function runtimeStage(message, operation, timeoutMs = 120000) {
+  try {
+    return await startupStage(message, operation, runtimeSource === "jsdelivr" ? 45000 : timeoutMs);
+  } catch (error) {
+    if (runtimeSource !== "jsdelivr") throw error;
+    runtimeSwitchPending = true;
+    startupLog(`jsDelivr failed: ${error.message}`);
+    const messageText = "Switching to Fastly in 2 seconds…";
+    startupLog(messageText);
+    status(messageText);
+    $("#loading-detail").textContent = messageText;
+    // A fresh page discards partially initialized WASM and outstanding downloads.
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    const url = new URL(window.location.href);
+    url.searchParams.set("runtime-source", "fastly");
+    url.searchParams.set("runtime-fallback", "jsdelivr");
+    window.location.replace(url.href);
+    throw error;
+  }
+}
+
+async function initialise() {
+  let resourceObserver;
+  try {
+    startupLog(`Runtime source: ${PYODIDE_URL}`);
+    if (runtimeSource === "fastly" && new URL(window.location.href).searchParams.get("runtime-fallback") === "jsdelivr") {
+      startupLog("Automatically switched from jsDelivr after a failed or timed-out startup. Retrying with Fastly.");
+    }
+    if (typeof PerformanceObserver !== "undefined") {
+      resourceObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry.name.startsWith(PYODIDE_URL)) startupLog(`Resource request finished: ${entry.name.slice(PYODIDE_URL.length)} (${(entry.duration / 1000).toFixed(1)}s)`);
+        }
+      });
+      resourceObserver.observe({ type: "resource", buffered: true });
+    }
     try {
-      const response = await fetch("./build-info.json", {cache: "no-store"});
+      const response = await startupStage("Reading site version…", () => fetch("./build-info.json", {cache: "no-store"}), 10000);
       if (response.ok) {
         const metadata = await response.json();
         if (typeof metadata.version === "string") PYVAM_VERSION = metadata.version;
         if (typeof metadata.commit === "string") PYVAM_COMMIT = metadata.commit;
       }
     } catch (error) { console.warn("Unable to load build version metadata", error); }
-    await new Promise((ok, fail) => { const tag = document.createElement("script"); tag.src = `${PYODIDE_URL}pyodide.js`; tag.onload = ok; tag.onerror = fail; document.head.append(tag); });
-    state.pyodide = await window.loadPyodide({ indexURL: PYODIDE_URL });
-    status("Loading PyVAM runtime…");
-    await state.pyodide.loadPackage(["matplotlib", "biopython"]);
+    await runtimeStage("Downloading pyodide.js…", () => new Promise((ok, fail) => {
+      const tag = document.createElement("script"); tag.src = `${PYODIDE_URL}pyodide.js`;
+      tag.onload = ok;
+      tag.onerror = () => fail(new Error(`Unable to download ${tag.src}`));
+      document.head.append(tag);
+    }));
+    state.pyodide = await runtimeStage("Initializing Python (WebAssembly and standard library)…", () => window.loadPyodide({ indexURL: PYODIDE_URL, stdout: startupLog, stderr: startupLog }));
+    await runtimeStage("Loading Matplotlib and Biopython…", () => state.pyodide.loadPackage(["matplotlib", "biopython"]), 180000);
     state.pyodide.FS.mkdirTree("/home/pyvam");
     for (const name of PYVAM_FILES) {
-      const response = await fetch(`./pyvam/${name}`);
-      if (!response.ok) throw new Error(`bundled PyVAM source unavailable: ${name}`);
-      state.pyodide.FS.writeFile(`/home/pyvam/${name}`, await response.text());
+      await startupStage(`Loading PyVAM source: ${name}…`, async () => {
+        const response = await fetch(`./pyvam/${name}`);
+        if (!response.ok) throw new Error(`bundled PyVAM source unavailable: ${name} (HTTP ${response.status})`);
+        state.pyodide.FS.writeFile(`/home/pyvam/${name}`, await response.text());
+      });
     }
     state.pyodide.FS.writeFile("/home/pyvam/__init__.py", "from .parserGB import get_features\nfrom .drawMT import draw_circos_MT, draw_linear_MT, draw_linear_MT_nonproportional\n");
     await state.pyodide.runPythonAsync("import sys; sys.path.insert(0, '/home')");
-    await state.pyodide.runPythonAsync(runtime);
+    await startupStage("Preparing PyVAM themes and drawing options…", () => state.pyodide.runPythonAsync(runtime));
     populatePyvamOptions(JSON.parse(await state.pyodide.runPythonAsync("pyvam_options()")));
+    state.ready = true;
+    document.querySelectorAll(".layout input, .layout select, .layout textarea, .layout button").forEach((node) => { node.disabled = false; });
+    $("#app-layout").inert = false;
+    $("#app-layout").setAttribute("aria-busy", "false");
+    $("#startup-loading").hidden = true;
+    updateActionButtons();
     status(`PyVAM ${PYVAM_VERSION} (${PYVAM_COMMIT.slice(0, 7)}) renderer ready`);
-    if (state.pendingFiles.length) await importFiles(state.pendingFiles.splice(0));
-    if (state.pendingAccessions.length) {
-      const pending = state.pendingAccessions.splice(0);
-      if (pending.some((accession) => EXAMPLE_ACCESSIONS.includes(accession))) {
-        const tan = [...el.theme.options].find((option) => option.value.toUpperCase() === "TAN");
-        if (tan) { el.theme.value = tan.value; colourEditors(tan.value); }
-      }
-      await importAccessions(pending);
-    }
   } catch (error) {
+    if (runtimeSwitchPending) return;
+    startupLog(`Startup failed: ${error.message}`);
+    state.ready = false;
+    updateActionButtons();
     status("PyVAM runtime unavailable");
-    el.summary.textContent = `Unable to load PyVAM: ${error.message}. This site must be published through the “Deploy PyVAM Web” GitHub Actions workflow, not directly from /docs.`;
+    $("#app-layout").inert = true;
+    $("#startup-loading").hidden = false;
+    $("#app-layout").setAttribute("aria-busy", "false");
+    $("#loading-spinner").hidden = true;
+    $("#loading-title").textContent = "Unable to load PyVAM";
+    $("#loading-detail").textContent = `${error.message}. Check your connection and reload to try again.`;
+    $("#reload-runtime").hidden = false;
+    el.summary.textContent = `Unable to load PyVAM: ${error.message}`;
     console.error(error);
-  }
+  } finally { resourceObserver?.disconnect(); }
 }
 
 function updateStats(rows) {
@@ -224,10 +334,11 @@ function ncbiFilename(genbankText, accession) {
 
 function syncFiles() {
   state.files = state.inputs.filter((item) => item.path && item.status !== "error").map((item) => item.path);
+  markPendingRender();
 }
 
 function addInput(path, label, metadata = {}) {
-  state.inputs.push({ id: ++state.nextInputId, path, label, status: "ready", ...metadata });
+  state.inputs.push({ id: ++state.nextInputId, path, label, originalLabel: label, status: "ready", ...metadata });
   syncFiles();
 }
 
@@ -235,18 +346,201 @@ function renderSelectedFiles() {
   const count = state.inputs.length;
   el.inputTitle.textContent = `${count} GenBank file${count === 1 ? "" : "s"}`;
   if (!count) { el.selectedFiles.textContent = "No GenBank files selected."; return; }
-  el.selectedFiles.innerHTML = state.inputs.map((item) => {
+  el.selectedFiles.innerHTML = state.inputs.map((item, index) => {
     const stateText = item.status === "downloading" ? "Downloading…" : item.status === "error" ? `Failed: ${item.error || "unknown error"}` : item.accession ? `NCBI: ${item.accession}` : "Ready";
     const retry = item.status === "error" && item.accession ? `<button class="retry-file" type="button" data-retry-id="${item.id}">Retry</button>` : "";
-    const details = `${item.label}\n${stateText}`;
-    return `<span class="selected-file" title="${esc(details)}"><span>${esc(item.label)}</span>${retry}<button class="remove-file" type="button" data-input-id="${item.id}" aria-label="Remove ${esc(item.label)}">×</button></span>`;
+    const details = `Original: ${item.originalLabel || item.label}\n${stateText}`;
+    const ready = item.path && item.status === "ready";
+    const disabled = state.ncbiController || state.archiveTask ? " disabled" : "";
+    const filename = ready
+      ? `<input class="filename-input" type="text" value="${esc(item.path.split("/").pop())}" data-rename-id="${item.id}" aria-label="Filename for input ${item.id}" spellcheck="false"${disabled} />`
+      : `<span>${esc(item.label)}</span>`;
+    const download = ready ? `<button class="download-file" type="button" data-download-id="${item.id}"${disabled}>Download</button>` : "";
+    const reorder = `<button class="reorder-file" type="button" data-drag-id="${item.id}" draggable="${!disabled}" title="Drag to reorder" aria-label="Drag to reorder ${esc(item.label)}"${disabled}>↕</button><button class="reorder-file" type="button" data-move-id="${item.id}" data-direction="-1" title="Move up" aria-label="Move ${esc(item.label)} up"${disabled || (index === 0 ? " disabled" : "")}>↑</button><button class="reorder-file" type="button" data-move-id="${item.id}" data-direction="1" title="Move down" aria-label="Move ${esc(item.label)} down"${disabled || (index === count - 1 ? " disabled" : "")}>↓</button>`;
+    return `<div class="selected-file" data-file-id="${item.id}" title="${esc(details)}">${filename}<div class="file-actions">${reorder}<small>${esc(stateText)}</small>${retry}${download}<button class="remove-file" type="button" data-input-id="${item.id}" aria-label="Remove ${esc(item.label)}">×</button></div></div>`;
   }).join("");
 }
 
+function moveInput(id, newIndex) {
+  if (!state.ready || state.ncbiController || state.archiveTask || !commitFilenames()) return;
+  const oldIndex = state.inputs.findIndex((item) => item.id === id);
+  if (oldIndex < 0 || newIndex < 0 || newIndex >= state.inputs.length || newIndex === oldIndex) return;
+  const [item] = state.inputs.splice(oldIndex, 1);
+  state.inputs.splice(newIndex, 0, item);
+  syncFiles();
+  renderSelectedFiles();
+  void refreshInputs();
+}
+
+function commitFilename(input) {
+  const item = state.inputs.find((entry) => entry.id === Number(input.dataset.renameId));
+  if (!item?.path || item.status !== "ready") return true;
+  const oldName = item.path.split("/").pop();
+  let name = input.value.trim();
+  try {
+    if (!name || name === "." || name === ".." || /[\\/\x00-\x1f\x7f]/.test(name)) {
+      throw new Error("Enter a filename without slashes or control characters.");
+    }
+    // Keep a real extension so PyVAM's filename-to-species option removes only
+    // the extension, including for names such as H. sapiens.
+    if (name !== oldName && !/\.(gb|gbk|genbank|txt)$/i.test(name)) name += oldName.match(/\.[^.]+$/)?.[0] || ".gb";
+    if (!name.replace(/\.[^.]+$/, "").trim()) throw new Error("Enter a name before the file extension.");
+    if (name !== oldName) {
+      const path = item.path.slice(0, item.path.lastIndexOf("/") + 1) + name;
+      if (state.inputs.some((entry) => entry !== item && entry.path === path)) throw new Error("Another input already uses this filename.");
+      state.pyodide.FS.rename(item.path, path);
+      item.path = path;
+      item.label = name;
+      syncFiles();
+      const summaryName = el.stats.querySelectorAll(".stat strong")[state.files.indexOf(path)];
+      if (summaryName) summaryName.textContent = summaryName.title = name.replace(/\.[^.]+$/, "").replace(/_/g, " ");
+      input.closest(".selected-file").querySelector(".remove-file").setAttribute("aria-label", `Remove ${name}`);
+    }
+    input.value = name;
+    input.setCustomValidity("");
+    return true;
+  } catch (error) {
+    input.setCustomValidity(error.message);
+    input.reportValidity();
+    el.note.textContent = `Could not rename file: ${error.message}`;
+    return false;
+  }
+}
+
+function commitFilenames() {
+  return [...el.selectedFiles.querySelectorAll("[data-rename-id]")].every(commitFilename);
+}
+
+function downloadGenbank(item) {
+  const input = el.selectedFiles.querySelector(`[data-rename-id="${item.id}"]`);
+  if (!input || !commitFilename(input)) return;
+  const blob = new Blob([state.pyodide.FS.readFile(item.path)], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement("a"), { href: url, download: item.path.split("/").pop() });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadGenbanks() {
+  if (!state.ready || !state.files.length || state.ncbiController || state.archiveTask || !commitFilenames()) return;
+  const task = {};
+  state.archiveTask = task;
+  updateActionButtons();
+  try {
+    const paths = JSON.stringify(state.files);
+    const encoded = await state.pyodide.runPythonAsync(`pyvam_archive(${JSON.stringify(paths)})`);
+    if (state.archiveTask !== task) return;
+    const link = Object.assign(document.createElement("a"), { href: `data:application/zip;base64,${encoded}`, download: "pyvam-genbank-files.zip" });
+    link.click();
+  } catch (error) {
+    if (state.archiveTask === task) el.note.textContent = `GenBank download failed: ${error.message}`;
+  } finally {
+    if (state.archiveTask === task) { state.archiveTask = null; updateActionButtons(); }
+  }
+}
+
+function appendRenderLog(message) {
+  const output = $("#render-log");
+  const lines = `${output.textContent}[${new Date().toLocaleTimeString()}] ${String(message)}\n`.split("\n");
+  output.textContent = lines.slice(-500).join("\n");
+  output.scrollTop = output.scrollHeight;
+}
+
 function setTaskProgress(message) { el.progress.textContent = message; el.progress.hidden = !message; }
-function beginTask(message) { state.cancelRequested = false; el.cancel.hidden = false; setTaskProgress(message); }
-function endTask() { el.cancel.hidden = true; setTaskProgress(""); }
+function beginTask(message) { state.cancelRequested = false; el.cancel.hidden = Boolean(state.renderTask); setTaskProgress(message); updateActionButtons(); }
+function endTask() { el.cancel.hidden = true; setTaskProgress(""); updateActionButtons(); }
 function ensureNotCancelled() { if (state.cancelRequested) throw new DOMException("Cancelled by user", "AbortError"); }
+
+function updateActionButtons() {
+  if (!state.ready) {
+    document.querySelectorAll(".layout input, .layout select, .layout textarea, .layout button").forEach((node) => { node.disabled = true; });
+    return;
+  }
+  el.render.textContent = state.renderTask ? "Cancel rendering" : "Render view";
+  el.render.disabled = !state.renderTask && (!state.files.length || Boolean(state.ncbiController) || Boolean(state.exportTask) || Boolean(state.exampleTask));
+  el.download.disabled = !state.image;
+  el.downloadPng.disabled = el.downloadPdf.disabled = el.downloadJpg.disabled = !state.image || !state.figureAvailable || Boolean(state.renderTask) || Boolean(state.exportTask);
+  el.addAccessions.disabled = Boolean(state.renderTask) || Boolean(state.ncbiController) || Boolean(state.exampleTask);
+  if (el.example) el.example.disabled = el.addAccessions.disabled || Boolean(state.exportTask);
+  el.downloadGenbanks.disabled = !state.files.length || Boolean(state.ncbiController) || Boolean(state.archiveTask);
+  el.downloadGenbanks.textContent = state.archiveTask ? "Preparing GenBank ZIP…" : "Download all GenBank (.zip)";
+  el.selectedFiles.querySelectorAll("[data-rename-id], [data-download-id]").forEach((node) => { node.disabled = Boolean(state.ncbiController) || Boolean(state.archiveTask); });
+  el.selectedFiles.querySelectorAll("[data-drag-id], [data-move-id]").forEach((node) => {
+    const index = state.inputs.findIndex((item) => item.id === Number(node.dataset.dragId || node.dataset.moveId));
+    const destination = index + Number(node.dataset.direction || 0);
+    node.disabled = Boolean(state.ncbiController) || Boolean(state.archiveTask) || destination < 0 || destination >= state.inputs.length;
+    if (node.dataset.dragId) node.draggable = !node.disabled;
+  });
+}
+
+function markPendingRender() {
+  state.revision += 1;
+  if (state.files.length) el.note.textContent = state.renderTask
+    ? "Changes pending. Click Render view after the current render finishes to apply them."
+    : "Changes pending. Click Render view to apply the selected settings and inputs.";
+  updateActionButtons();
+}
+
+function workerRequest(renderer, type, payload) {
+  return new Promise((resolve, reject) => {
+    if (renderer.stopped) { reject(new DOMException("Renderer stopped", "AbortError")); return; }
+    const id = ++renderer.nextId;
+    renderer.pending.set(id, { resolve, reject });
+    try { renderer.worker.postMessage({ id, type, payload }); }
+    catch (error) { renderer.pending.delete(id); reject(error); }
+  });
+}
+
+function stopRenderer(renderer, error = new DOMException("Cancelled by user", "AbortError")) {
+  if (!renderer || renderer.stopped) return;
+  renderer.stopped = true;
+  renderer.worker.terminate();
+  for (const request of renderer.pending.values()) request.reject(error);
+  renderer.pending.clear();
+  if (state.renderer === renderer) { state.renderer = null; state.figureAvailable = false; }
+}
+
+function getRenderer() {
+  if (state.renderer) return state.renderer;
+  const renderer = { worker: new Worker("./render-worker.js?v=20261203sources"), pending: new Map(), nextId: 0, stopped: false };
+  renderer.worker.onmessage = ({ data }) => {
+    if (data.type === "log") {
+      if (state.renderTask?.renderer === renderer && renderer.pending.has(data.id)) appendRenderLog(data.message);
+      return;
+    }
+    const request = renderer.pending.get(data.id);
+    if (!request) return;
+    renderer.pending.delete(data.id);
+    if (data.ok) request.resolve(data.result);
+    else request.reject(new Error(data.error));
+  };
+  renderer.worker.onerror = (event) => {
+    event.preventDefault();
+    stopRenderer(renderer, new Error(event.message || "PyVAM renderer worker failed"));
+    updateActionButtons();
+  };
+  renderer.worker.onmessageerror = () => {
+    stopRenderer(renderer, new Error("Unable to read the PyVAM renderer response"));
+    updateActionButtons();
+  };
+  renderer.ready = workerRequest(renderer, "init", { runtime, indexURL: PYODIDE_URL });
+  state.renderer = renderer;
+  return renderer;
+}
+
+function cancelRender() {
+  const task = state.renderTask;
+  if (!task) return;
+  appendRenderLog("Rendering cancelled by user.");
+  state.renderTask = null;
+  stopRenderer(task.renderer);
+  endTask();
+  el.summary.textContent = "PyVAM rendering cancelled.";
+  el.note.textContent = state.image
+    ? "Rendering cancelled. The previous SVG is still available; render again to enable PDF/PNG/JPG export."
+    : "Rendering cancelled. Adjust the settings and click Render view to try again.";
+  status(`PyVAM ${PYVAM_VERSION} renderer ready`);
+}
 
 function optionalNumber(id) {
   const raw = $(id).value.trim();
@@ -306,7 +600,7 @@ function updateViewOptions() {
 }
 
 async function importFiles(files) {
-  if (!state.pyodide) { state.pendingFiles.push(...files); el.summary.textContent = `${state.pendingFiles.length} file(s) queued until PyVAM is ready.`; return; }
+  if (!state.ready) return;
   for (const [i, file] of files.entries()) {
     // Preserve the original basename for isfilename2species; a unique parent
     // directory prevents collisions between separately selected same-name files.
@@ -335,12 +629,13 @@ async function retrieveAccession(item, signal) {
   state.pyodide.FS.mkdirTree(directory);
   item.path = `${directory}/${name}`;
   state.pyodide.FS.writeFile(item.path, genbankText);
-  item.label = name; item.status = "ready";
+  item.label = name; item.originalLabel = name; item.status = "ready";
   syncFiles(); renderSelectedFiles();
 }
 
 async function importAccessions(accessions) {
-  if (!state.pyodide) { state.pendingAccessions.push(...accessions); el.summary.textContent = `${state.pendingAccessions.length} accession(s) queued until PyVAM is ready.`; return; }
+  if (!state.ready) return;
+  if (state.ncbiController || state.renderTask) return;
   const unique = [...new Set(accessions.map((value) => value.trim()).filter(Boolean).map((value) => value.toUpperCase()))];
   const newAccessions = unique.filter((accession) => !state.inputs.some((item) => item.accessionKey === accession.replace(/\.\d+$/, "")));
   const skipped = unique.length - newAccessions.length;
@@ -378,61 +673,126 @@ async function refreshInputs() {
     }
     state.cpThemeDefaultApplied = hasCp;
     updateStats(summaries);
+    renderSelectedFiles();
     el.summary.textContent = `${state.files.length} GenBank file${state.files.length === 1 ? "" : "s"} ready for PyVAM rendering.`;
-    await render();
+    markPendingRender();
   } catch (error) { el.summary.textContent = `PyVAM could not parse the selected input(s): ${error.message}`; console.error(error); }
 }
 
-async function validateInputs() {
-  beginTask(`Validating ${state.files.length} GenBank file${state.files.length === 1 ? "" : "s"}…`);
-  try {
-    for (const [index, path] of state.files.entries()) {
-      ensureNotCancelled();
-      const item = state.inputs.find((entry) => entry.path === path);
-      setTaskProgress(`Validating GenBank file ${index + 1}/${state.files.length}: ${item?.label || "input"}`);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      state.pyodide.globals.set("web_paths_json", JSON.stringify([path]));
-      await state.pyodide.runPythonAsync("pyvam_describe(web_paths_json)");
-    }
-  } finally { endTask(); }
-}
-
 async function render() {
-  if (!state.pyodide || !state.files.length) return;
+  if (state.renderTask) { cancelRender(); return; }
+  if (!state.ready || !state.files.length || state.ncbiController || state.exportTask) return;
+  if (!commitFilenames()) return;
   const hexInputs = [...document.querySelectorAll(".hex-colour")];
   if (!hexInputs.every(updateHexInput)) { el.summary.textContent = "Colours must use six-digit hexadecimal form, for example #FFEC00."; return; }
-  const view = mode(), start = el.start.value;
-  const customColors = state.classOverrides;
-  el.render.disabled = true;
+  const view = mode(), count = state.files.length;
+  const task = { revision: state.revision, renderer: null };
+  state.renderTask = task;
+  $("#render-log-panel").hidden = false;
+  $("#render-log-panel").open = true;
+  $("#render-log").textContent = "";
+  appendRenderLog(`Requested ${view} view · ${count} genome(s) · theme ${el.theme.value} · anchor ${el.start.value || "GenBank origin"}`);
+  appendRenderLog(state.renderer ? "Using the ready renderer." : "Preparing the drawing runtime…");
+  beginTask("Preparing PyVAM renderer…");
   try {
-    await validateInputs();
-    ensureNotCancelled();
-    beginTask(`Rendering ${state.files.length} genome map${state.files.length === 1 ? "" : "s"}…`);
+    // Freeze both inputs and settings at the click; later edits belong to the next render.
+    const payload = {
+      files: state.files.map((path) => ({ path, content: state.pyodide.FS.readFile(path) })),
+      globals: {
+        web_paths_json: JSON.stringify(state.files), web_view: view, web_theme: el.theme.value,
+        web_start: el.start.value, web_labels: el.labels.checked,
+        web_custom_colors: JSON.stringify(state.classOverrides), web_options: JSON.stringify(webOptions()),
+      },
+    };
+    task.renderer = getRenderer();
+    await task.renderer.ready;
+    if (state.renderTask !== task) return;
+    setTaskProgress(`Rendering ${count} genome map${count === 1 ? "" : "s"}…`);
     status("PyVAM is rendering…");
-    state.pyodide.globals.set("web_paths_json", JSON.stringify(state.files)); state.pyodide.globals.set("web_view", view); state.pyodide.globals.set("web_theme", el.theme.value); state.pyodide.globals.set("web_start", start); state.pyodide.globals.set("web_labels", el.labels.checked); state.pyodide.globals.set("web_custom_colors", JSON.stringify(customColors)); state.pyodide.globals.set("web_options", JSON.stringify(webOptions()));
-    state.image = await state.pyodide.runPythonAsync("pyvam_render(web_paths_json, web_view, web_theme, web_start, web_labels, web_custom_colors, web_options)");
-    const rotationWarnings = JSON.parse(await state.pyodide.runPythonAsync("json.dumps(_web_warnings)"));
-    const warningBox = $("#rotation-warnings");
-    warningBox.textContent = rotationWarnings.join("\n");
-    warningBox.hidden = rotationWarnings.length === 0;
+    state.figureAvailable = false;
+    const result = await workerRequest(task.renderer, "render", payload);
+    if (state.renderTask !== task) return;
+    for (const warning of result.warnings) appendRenderLog(`Warning: ${warning}`);
+    appendRenderLog("Rendering completed. Preview and downloads are ready.");
+    state.image = result.image;
+    state.renderedView = view;
+    state.figureAvailable = true;
     el.plot.classList.remove("empty");
-    el.plot.classList.toggle("single-circular", view === "circular" && state.files.length <= 2);
+    el.plot.classList.toggle("single-circular", view === "circular" && count <= 2);
     el.plot.innerHTML = `<img class="pyvam-figure" alt="PyVAM ${esc(view)} rendering" src="data:image/svg+xml;base64,${state.image}" />`;
-    el.title.textContent = view === "order" ? "PyVAM gene-order comparison" : `PyVAM ${view} genome map${state.files.length === 1 ? "" : "s"}`;
-    el.note.textContent = `${state.files.length} file${state.files.length === 1 ? "" : "s"} rendered by PyVAM + Matplotlib in this browser.`;
-    el.download.disabled = false; el.downloadPng.disabled = false; el.downloadPdf.disabled = false; status(`PyVAM ${PYVAM_VERSION} renderer ready`);
+    el.title.textContent = view === "order" ? "PyVAM gene-order comparison" : `PyVAM ${view} genome map${count === 1 ? "" : "s"}`;
+    el.note.textContent = task.revision === state.revision
+      ? `${count} file${count === 1 ? "" : "s"} rendered by PyVAM + Matplotlib in this browser.`
+      : "Changes pending. Click Render view to apply the selected settings and inputs.";
+    status(`PyVAM ${PYVAM_VERSION} renderer ready`);
   } catch (error) {
-    if (error.name === "AbortError") { el.summary.textContent = "PyVAM task cancelled."; status(`PyVAM ${PYVAM_VERSION} renderer ready`); }
-    else { el.summary.textContent = `PyVAM rendering failed: ${error.message}`; status("PyVAM render failed"); console.error(error); }
-  } finally { endTask(); el.render.disabled = false; }
+    if (state.renderTask !== task) return;
+    appendRenderLog(`Rendering failed: ${error.message}`);
+    stopRenderer(task.renderer);
+    el.summary.textContent = el.note.textContent = `PyVAM rendering failed: ${error.message}`;
+    status("PyVAM render failed"); console.error(error);
+  } finally {
+    if (state.renderTask === task) { state.renderTask = null; endTask(); }
+  }
 }
 
 el.files.addEventListener("change", (event) => { const files = [...event.target.files]; event.target.value = ""; if (files.length) { el.selectedFiles.textContent = files.map((file) => file.webkitRelativePath || file.name).join("\n"); el.summary.textContent = `${files.length} file(s) selected; importing…`; } importFiles(files); });
+el.selectedFiles.addEventListener("input", (event) => { if (event.target.matches("[data-rename-id]")) event.target.setCustomValidity(""); });
+el.selectedFiles.addEventListener("change", (event) => { if (event.target.matches("[data-rename-id]")) commitFilename(event.target); });
+el.selectedFiles.addEventListener("keydown", (event) => {
+  const input = event.target;
+  if (!input.matches("[data-rename-id]")) return;
+  if (event.key === "Enter") { event.preventDefault(); if (commitFilename(input)) input.blur(); }
+  if (event.key === "Escape") {
+    const item = state.inputs.find((entry) => entry.id === Number(input.dataset.renameId));
+    if (item?.path) input.value = item.path.split("/").pop();
+    input.setCustomValidity(""); input.blur();
+  }
+});
+let draggedInputId = null;
+function clearDragTarget() { el.selectedFiles.querySelectorAll(".drop-target").forEach((node) => node.classList.remove("drop-target")); }
+el.selectedFiles.addEventListener("dragstart", (event) => {
+  const handle = event.target.closest("[data-drag-id]");
+  if (!handle || handle.disabled || !commitFilenames()) { event.preventDefault(); return; }
+  draggedInputId = Number(handle.dataset.dragId);
+  event.dataTransfer.setData("text/plain", String(draggedInputId));
+  event.dataTransfer.effectAllowed = "move";
+});
+el.selectedFiles.addEventListener("dragover", (event) => {
+  const row = event.target.closest("[data-file-id]");
+  if (draggedInputId === null || !row) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  clearDragTarget();
+  row.classList.toggle("drop-target", true);
+});
+el.selectedFiles.addEventListener("drop", (event) => {
+  const row = event.target.closest("[data-file-id]");
+  if (draggedInputId === null || !row) return;
+  event.preventDefault();
+  const id = draggedInputId;
+  draggedInputId = null;
+  clearDragTarget();
+  moveInput(id, state.inputs.findIndex((item) => item.id === Number(row.dataset.fileId)));
+});
+el.selectedFiles.addEventListener("dragend", () => { draggedInputId = null; clearDragTarget(); });
 el.selectedFiles.addEventListener("click", async (event) => {
+  const move = event.target.closest("[data-move-id]");
+  if (move) {
+    const id = Number(move.dataset.moveId);
+    moveInput(id, state.inputs.findIndex((item) => item.id === id) + Number(move.dataset.direction));
+    return;
+  }
+  const download = event.target.closest("[data-download-id]");
+  if (download) {
+    const item = state.inputs.find((entry) => entry.id === Number(download.dataset.downloadId));
+    if (item?.path && item.status === "ready") downloadGenbank(item);
+    return;
+  }
   const retry = event.target.closest("[data-retry-id]");
   if (retry) {
     const item = state.inputs.find((entry) => entry.id === Number(retry.dataset.retryId));
-    if (!item || !state.pyodide) return;
+    if (!item || !state.options || state.ncbiController || state.renderTask) return;
     state.ncbiController = new AbortController(); beginTask(`Retrying NCBI accession ${item.accession}…`);
     try { await retrieveAccession(item, state.ncbiController.signal); await refreshInputs(); }
     catch (error) { if (error.name !== "AbortError") { item.status = "error"; item.error = error.message; renderSelectedFiles(); } }
@@ -444,7 +804,7 @@ el.selectedFiles.addEventListener("click", async (event) => {
   syncFiles();
   renderSelectedFiles();
   if (state.files.length) await refreshInputs();
-  else { state.image = null; el.summary.textContent = "No genomes loaded."; el.stats.innerHTML = ""; el.plot.className = "plot empty"; el.plot.innerHTML = '<div><span class="empty-icon">◎</span><p>Your PyVAM maps will appear here.</p></div>'; el.download.disabled = true; el.downloadPng.disabled = true; el.downloadPdf.disabled = true; }
+  else { clearFigure(); el.summary.textContent = "No genomes loaded."; el.stats.innerHTML = ""; }
 });
 el.addAccessions.addEventListener("click", async () => {
   const accessions = el.accessions.value.split(/[\s,;]+/).filter(Boolean);
@@ -454,41 +814,31 @@ el.addAccessions.addEventListener("click", async () => {
 });
 el.example = $("#load-example");
 el.example.addEventListener("click", async () => {
+  if (!state.ready || state.ncbiController || state.renderTask || state.exportTask || state.exampleTask) return;
+  const task = {};
+  state.exampleTask = task;
   // Keep accession IDs visible for reproducibility; importAccessions will skip IDs already loaded.
   el.accessions.value = EXAMPLE_ACCESSIONS.join("\n");
-  const orderRadio = document.querySelector('input[name="view"][value="order"]');
-  orderRadio.checked = true;
-  updateViewOptions();
-  if (!state.pyodide) {
-    state.pendingAccessions.push(...EXAMPLE_ACCESSIONS);
-    el.summary.textContent = "Example queued: 18 NCBI accessions. Waiting for PyVAM to initialize…";
-    return;
-  }
-  const tanTheme = [...el.theme.options].find((option) => option.value.toUpperCase() === "TAN");
-  if (tanTheme) {
-    el.theme.value = tanTheme.value;
-    colourEditors(tanTheme.value);
-  } else {
-    el.summary.textContent = "The TAN palette is unavailable in this PyVAM build.";
-    return;
-  }
-  el.example.disabled = true;
+  applyExampleOptions();
   try {
     await importAccessions(EXAMPLE_ACCESSIONS);
+    if (state.exampleTask === task && state.files.length) await render();
   } catch (error) {
+    if (state.exampleTask !== task) return;
     if (error.name !== "AbortError") {
-      el.summary.textContent = `Example download failed: ${error.message}`;
+      el.summary.textContent = el.note.textContent = `Example download failed: ${error.message}`;
       console.error(error);
-    }
+    } else { el.note.textContent = "Example loading cancelled. Click Load example to try again."; }
+    status(`PyVAM ${PYVAM_VERSION} renderer ready`);
   } finally {
-    el.example.disabled = false;
+    if (state.exampleTask === task) { state.exampleTask = null; updateActionButtons(); }
   }
 });
 el.render.addEventListener("click", render);
-el.cancel.addEventListener("click", () => { state.cancelRequested = true; state.ncbiController?.abort(); setTaskProgress("Cancellation requested…"); });
-document.querySelectorAll('input[name="view"]').forEach((input) => input.addEventListener("change", () => { updateViewOptions(); render(); }));
-[el.start, el.labels, ...document.querySelectorAll(".option-group input, .option-group select")].forEach((input) => input.addEventListener("change", () => { updateViewOptions(); render(); }));
-el.theme.addEventListener("change", () => { colourEditors(el.theme.value); render(); });
+el.cancel.addEventListener("click", () => { if (state.renderTask) { cancelRender(); return; } state.cancelRequested = true; state.ncbiController?.abort(); setTaskProgress("Cancellation requested…"); });
+document.querySelectorAll('input[name="view"]').forEach((input) => input.addEventListener("change", () => { updateViewOptions(); markPendingRender(); }));
+new Set([el.start, el.labels, ...document.querySelectorAll(".option-group input, .option-group select")]).forEach((input) => input.addEventListener("change", () => { updateViewOptions(); markPendingRender(); }));
+el.theme.addEventListener("change", () => { colourEditors(el.theme.value); markPendingRender(); });
 function updateHexInput(input) {
   const value = input.value.trim();
   if (!/^#[0-9a-fA-F]{6}$/.test(value)) { input.setCustomValidity("Use a six-digit hex colour, for example #FFEC00."); return false; }
@@ -496,24 +846,65 @@ function updateHexInput(input) {
   if (input.dataset.classColour) input.closest(".colour-row").style.setProperty("--class-color", input.value);
   return true;
 }
-el.customColors.addEventListener("input", (event) => { if (event.target.matches("[data-class-colour]") && updateHexInput(event.target)) { state.classOverrides[event.target.dataset.classColour] = event.target.value; render(); } });
-el.customColors.addEventListener("change", (event) => { if (event.target.matches("[data-class-colour]") && updateHexInput(event.target)) { state.classOverrides[event.target.dataset.classColour] = event.target.value; render(); } });
-document.querySelectorAll(".hex-colour").forEach((input) => { updateHexInput(input); input.addEventListener("input", () => { if (updateHexInput(input)) render(); }); });
-el.reset.addEventListener("click", () => { if (state.cpThemeDefaultApplied && el.theme.value === "OGDRAW_CP") { el.theme.value = "MITOFISH"; colourEditors(el.theme.value); } state.cpThemeDefaultApplied = false; $("#rotation-warnings").hidden = true; $("#rotation-warnings").textContent = ""; state.ncbiController?.abort(); state.files = []; state.inputs = []; state.pendingFiles = []; state.pendingAccessions = []; state.image = null; el.files.value = ""; renderSelectedFiles(); el.accessions.value = ""; el.summary.textContent = "No genomes loaded."; el.stats.innerHTML = ""; el.plot.className = "plot empty"; el.plot.innerHTML = '<div><span class="empty-icon">◎</span><p>Your PyVAM maps will appear here.</p></div>'; el.title.textContent = "Waiting for GenBank files"; el.note.textContent = "Load one or more annotated genomes to begin."; el.download.disabled = true; el.downloadPng.disabled = true; el.downloadPdf.disabled = true; });
-el.download.addEventListener("click", () => { if (!state.image) return; const link = Object.assign(document.createElement("a"), { href: `data:image/svg+xml;base64,${state.image}`, download: `pyvam-${mode()}-map.svg` }); link.click(); });
+el.customColors.addEventListener("input", (event) => { if (event.target.matches("[data-class-colour]") && updateHexInput(event.target)) { state.classOverrides[event.target.dataset.classColour] = event.target.value; markPendingRender(); } });
+el.customColors.addEventListener("change", (event) => { if (event.target.matches("[data-class-colour]") && updateHexInput(event.target)) { state.classOverrides[event.target.dataset.classColour] = event.target.value; markPendingRender(); } });
+document.querySelectorAll(".hex-colour").forEach((input) => { updateHexInput(input); input.addEventListener("input", () => { if (updateHexInput(input)) markPendingRender(); }); });
+function clearFigure() {
+  draggedInputId = null;
+  state.exampleTask = null;
+  state.archiveTask = null;
+  cancelRender();
+  stopRenderer(state.renderer);
+  state.exportTask = null;
+  state.image = null;
+  state.renderedView = null;
+  state.figureAvailable = false;
+  el.plot.className = "plot empty";
+  el.plot.innerHTML = '<div><span class="empty-icon">◎</span><p>Your PyVAM maps will appear here.</p></div>';
+  el.title.textContent = "Waiting for GenBank files";
+  el.note.textContent = "Load one or more annotated genomes to begin.";
+  updateActionButtons();
+}
+el.reset.addEventListener("click", () => {
+  if (state.cpThemeDefaultApplied && el.theme.value === "OGDRAW_CP") { el.theme.value = "MITOFISH"; colourEditors(el.theme.value); }
+  state.cpThemeDefaultApplied = false;
+  state.cancelRequested = true;
+  state.ncbiController?.abort();
+  state.files = []; state.inputs = [];
+  clearFigure();
+  el.files.value = ""; renderSelectedFiles(); el.accessions.value = "";
+  el.summary.textContent = "No genomes loaded."; el.stats.innerHTML = "";
+});
+el.download.addEventListener("click", () => { if (!state.image) return; const link = Object.assign(document.createElement("a"), { href: `data:image/svg+xml;base64,${state.image}`, download: `pyvam-${state.renderedView}-map.svg` }); link.click(); });
 async function exportFigure(format) {
-  if (!state.image) return;
-  const button = format === "png" ? el.downloadPng : el.downloadPdf;
-  button.disabled = true; status(`Exporting ${format.toUpperCase()}…`);
+  if (!state.image || !state.figureAvailable || state.renderTask || state.exportTask) return;
+  const task = { renderer: state.renderer, view: state.renderedView, dpi: Number($("#export-dpi").value) };
+  state.exportTask = task;
+  updateActionButtons(); status(`Exporting ${format.toUpperCase()}…`);
   try {
-    const encoded = await state.pyodide.runPythonAsync(`pyvam_export(${JSON.stringify(format)})`);
-    const mime = format === "png" ? "image/png" : "application/pdf";
-    const link = Object.assign(document.createElement("a"), { href: `data:${mime};base64,${encoded}`, download: `pyvam-${mode()}-map.${format}` }); link.click();
+    const encoded = await workerRequest(task.renderer, "export", { format, dpi: task.dpi });
+    if (state.exportTask !== task) return;
+    const mime = { png: "image/png", jpg: "image/jpeg", pdf: "application/pdf" }[format];
+    const link = Object.assign(document.createElement("a"), { href: `data:${mime};base64,${encoded}`, download: `pyvam-${task.view}-map.${format}` }); link.click();
     status(`PyVAM ${PYVAM_VERSION} renderer ready`);
-  } catch (error) { el.summary.textContent = `PyVAM ${format.toUpperCase()} export failed: ${error.message}`; status("PyVAM export failed"); console.error(error); }
-  finally { button.disabled = false; }
+  } catch (error) {
+    if (state.exportTask !== task) return;
+    el.summary.textContent = el.note.textContent = `PyVAM ${format.toUpperCase()} export failed: ${error.message}`;
+    status("PyVAM export failed"); console.error(error);
+  } finally { if (state.exportTask === task) { state.exportTask = null; updateActionButtons(); } }
 }
 el.downloadPng.addEventListener("click", () => exportFigure("png"));
 el.downloadPdf.addEventListener("click", () => exportFigure("pdf"));
+el.downloadJpg.addEventListener("click", () => exportFigure("jpg"));
+el.downloadGenbanks.addEventListener("click", downloadGenbanks);
+$("#runtime-source").value = runtimeSource;
+$("#switch-runtime-source").addEventListener("click", () => {
+  const url = new URL(window.location.href);
+  url.searchParams.set("runtime-source", $("#runtime-source").value);
+  url.searchParams.delete("runtime-fallback");
+  window.location.assign(url.href);
+});
+$("#reload-runtime").addEventListener("click", () => window.location.reload());
 updateViewOptions();
+updateActionButtons();
 initialise();
