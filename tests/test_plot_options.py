@@ -483,3 +483,144 @@ def test_gene_order_anchor_precedes_short_origin_overlap(tmp_path, interactive, 
     features = pyvam.get_features(path, **options)
     glu = [f for f in features if f.name == "tRNA-Glu"]
     assert sorted(len(f.location) for f in glu) == [2, 64]
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+@pytest.mark.parametrize("topology", ["circular", "linear"])
+@pytest.mark.parametrize("chloroplast", [False, True])
+def test_linear_axis_toggle_preserves_genome_limits(tmp_path, rows, topology, chloroplast):
+    paths = []
+    for index in range(rows):
+        length = (index + 1) * 1000
+        path = tmp_path / f"genome-{index}.gb"
+        record = SeqRecord(Seq("A" * length), id=f"TEST{index}", name=f"TEST{index}")
+        record.annotations.update(molecule_type="DNA", topology=topology)
+        qualifiers = {"organism": [f"Test species {index}"]}
+        if chloroplast:
+            qualifiers["organelle"] = ["plastid:chloroplast"]
+        record.features = [
+            SeqFeature(SimpleLocation(0, length), type="source", qualifiers=qualifiers),
+            SeqFeature(SimpleLocation(10, 100, strand=1), type="CDS",
+                       qualifiers={"gene": ["rbcL" if chloroplast else "ND1"]}),
+            SeqFeature(SimpleLocation(length - 200, length - 10, strand=-1), type="CDS",
+                       qualifiers={"gene": ["atpA" if chloroplast else "COX1"]}),
+        ]
+        SeqIO.write(record, path, "genbank")
+        paths.append(path)
+    limits = []
+    for show in [True, False]:
+        figure, _ = pyvam.draw_linear_MT(paths, show_xaxis=show)
+        try:
+            genome_axes = figure.axes[:rows]
+            limits.append(genome_axes[0].get_xlim())
+            assert len(figure.axes) == rows + int(show)
+            for axis in genome_axes:
+                left, right = axis.get_xlim()
+                assert (left, right) == limits[-1]
+                assert left <= axis.dataLim.xmin <= axis.dataLim.xmax <= right
+                assert len(axis.patches) >= 3  # Backbone and both strand features.
+                assert not axis.xaxis.get_visible()
+                assert any(t.get_text().startswith("Test species") for t in axis.texts)
+            assert figure.axes[-1].get_legend() is not None
+            figure.canvas.draw()
+            assert figure.get_tightbbox(figure.canvas.get_renderer()).width < 30
+        finally:
+            plt.close(figure)
+    assert limits[0] == limits[1]
+
+
+@pytest.mark.parametrize("origin", [0, 350, 999])
+@pytest.mark.parametrize("topology,force", [("circular", False), ("linear", False), ("linear", True)])
+@pytest.mark.parametrize("inner,direction", [(False, -1), (True, 1)])
+def test_circos_rotation_keeps_physical_gap_and_gc_aligned(tmp_path, origin, topology, force, inner, direction):
+    path = tmp_path / "rotate.gb"
+    record = SeqRecord(Seq("G" * 350 + "A" * 650), id="ROTATE", name="ROTATE")
+    record.annotations.update(molecule_type="DNA", topology=topology)
+    record.features = [
+        SeqFeature(SimpleLocation(0, 1000), type="source", qualifiers={"organism": ["Test species"]}),
+        SeqFeature(SimpleLocation(origin, min(origin + 50, 1000), strand=-1), type="CDS", qualifiers={"gene": ["ND1"]}),
+        SeqFeature(SimpleLocation(100, 200, strand=1), type="CDS", qualifiers={"gene": ["COX1"]}),
+        SeqFeature(SimpleLocation(900, 990, strand=-1), type="CDS", qualifiers={"gene": ["ATPase6"]}),
+    ]
+    SeqIO.write(record, path, "genbank")
+    figure, axis = pyvam.draw_circos_MT(path, start="ND1", force_reoriented=force,
+                                       gene_label_position="inner" if inner else "outer", direction=direction,
+                                       GC_circos_bin=100, GC_circos_step=77)
+    try:
+        rotated = topology == "circular" or force
+        scale = (1.9 if topology == "linear" else 2) * math.pi / 1001
+        anchor = next(container.patches[0] for container in axis.containers if container.get_label() == "ND1")
+        assert anchor.get_x() == pytest.approx((1 if rotated else origin + 1) * scale)
+        assert axis.get_theta_direction() == direction
+        assert "Gap" not in [t.get_text() for t in axis.texts]
+        assert "Gap" not in [c.get_label() for c in axis.containers]
+        if topology == "linear":
+            breakpoint = 1000 - origin if force else 1000
+            gap_start, gap_end = (breakpoint + 1) * scale, (breakpoint + 1) * scale + math.pi * 0.1
+            # No gene or GC rectangle may extend into the physical break.
+            for patch in axis.patches:
+                left, right = patch.get_x(), patch.get_x() + patch.get_width()
+                assert right <= gap_start + 1e-10 or left >= gap_end - 1e-10
+                assert 0 <= left and right <= 2 * math.pi + 1e-10
+            for line in axis.lines:
+                assert max(line.get_xdata()) <= gap_start + 1e-10 or min(line.get_xdata()) >= gap_end - 1e-10
+            assert len(axis.lines) == (2 if force and origin else 1)
+        else:
+            assert len(axis.lines) == 1
+        # GC windows spanning the break are split and measured separately.
+        features = pyvam.get_features(path, start="ND1", force_reoriented=force)
+        centers, values, widths = get_GC_bar_param(features, bin=100, step=77)
+        if topology == "linear" and force and origin == 350:
+            assert set(values) == {0.0, 1.0}, "GC windows must not average across the physical break"
+        gc_patches = axis.containers[-1].patches
+        assert [p.get_x() + p.get_width() / 2 for p in gc_patches] == pytest.approx(centers)
+        assert [p.get_width() for p in gc_patches] == pytest.approx(widths)
+        assert [p.get_height() for p in gc_patches] == pytest.approx([value * 3 for value in values])
+        figure.savefig(tmp_path / "rotation.svg", bbox_inches="tight")
+    finally:
+        plt.close(figure)
+
+
+@pytest.mark.parametrize("visible", [False, True])
+@pytest.mark.parametrize("position", ["outer", "inner", "strand"])
+@pytest.mark.parametrize("lines", [False, True])
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_circos_label_placement_and_connectors(tmp_path, position, lines, direction, visible):
+    path = tmp_path / "labels.gb"
+    record = SeqRecord(Seq("A" * 1000), id="LABELS", name="LABELS")
+    record.annotations.update(molecule_type="DNA", topology="circular")
+    record.features = [SeqFeature(SimpleLocation(0, 1000), type="source", qualifiers={"organism": ["Test species"]})]
+    strands = {}
+    for index, (gene, strand) in enumerate([("ND1", 1), ("COX1", -1), ("ND2", 1), ("COX2", -1)]):
+        strands[gene] = strand
+        record.features.append(SeqFeature(SimpleLocation(50 + 250 * index, 100 + 250 * index, strand=strand),
+                                         type="CDS", qualifiers={"gene": [gene]}))
+    SeqIO.write(record, path, "genbank")
+    fig, ax = pyvam.draw_circos_MT(path, gene_label_position=position, show_label_lines=lines,
+                                  direction=direction, show_info=False, show_GC_circos=False, show_gene_label=visible)
+    try:
+        assert len(ax.texts) == (4 if visible else 0)
+        assert len(ax.patches) == 4
+        bars = {c.get_label(): c.patches[0] for c in ax.containers}
+        for text in ax.texts:
+            name = text.get_text()
+            inside = position == "inner" or (position == "strand" and strands[name] == -1)
+            bar = bars[name]
+            theta = bar.get_x() + bar.get_width() / 2
+            assert text.xy == pytest.approx((theta, bar.get_y() if inside else bar.get_y() + 1))
+            assert (text.arrow_patch is not None) == lines
+            dx, dy = text.get_position()
+            assert math.hypot(dx, dy) == pytest.approx(18 if lines else 2)
+            radial = dx * math.cos(math.pi / 2 + direction * theta) + dy * math.sin(math.pi / 2 + direction * theta)
+            assert (radial < 0) == inside
+            rotation = text.get_rotation()
+            assert rotation <= 90 or rotation >= 270
+            assert bar.get_y() == (20 if strands[name] == 1 else 19)
+        fig.savefig(tmp_path / "labels.svg", bbox_inches="tight")
+    finally:
+        plt.close(fig)
+
+
+def test_circos_rejects_unknown_label_position():
+    with pytest.raises(ValueError, match="gene_label_position"):
+        pyvam.draw_circos_MT("unused.gb", gene_label_position="unknown")

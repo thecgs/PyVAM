@@ -6,8 +6,8 @@ import { Worker } from 'node:worker_threads';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = new URL('../../', import.meta.url);
-const [html, app, workerCode, fixture] = await Promise.all([
-  'docs/index.html', 'docs/app.js', 'docs/render-worker.js', 'tests/web/pyodide-fixture.js',
+const [html, app, workerCode, fixture, preview] = await Promise.all([
+  'docs/index.html', 'docs/app.js', 'docs/render-worker.js', 'tests/web/pyodide-fixture.js', 'docs/preview.js',
 ].map(path => readFile(new URL(path, root), 'utf8')));
 
 class Element {
@@ -131,7 +131,7 @@ export async function startHarness() {
       Event: class { constructor(type, options = {}) { this.type = type; Object.assign(this, options); } preventDefault() {} },
       fetch: async (url, options = {}) => {
         if (options.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-        return { ok: true, json: async () => ({ version: 'test', commit: 'abcdefg' }), text: async () => '  ORGANISM  Test species\n' };
+        return { ok: true, json: async () => ({ version: 'test', commit: 'abcdefg' }), text: async () => String(url).includes('/pyvam/') ? '# page source snapshot: ' + url : '  ORGANISM  Test species\n' };
       },
       Worker: class {
         constructor() {
@@ -142,7 +142,7 @@ export async function startHarness() {
             globalThis.self = globalThis;
             globalThis.postMessage = message => parentPort.postMessage(message);
             globalThis.importScripts = () => vm.runInThisContext(workerData.fixture);
-            globalThis.fetch = async () => ({ ok: true, text: async () => '# fixture' });
+            globalThis.fetch = async () => { throw new Error('Worker must reuse page sources, not download its own copy'); };
             vm.runInThisContext(workerData.workerCode);
             parentPort.on('message', data => self.onmessage({ data }));
           `, { eval: true, workerData: { fixture, workerCode } });
@@ -155,6 +155,7 @@ export async function startHarness() {
     });
     vm.runInContext('globalThis.window = globalThis;', context);
     vm.runInContext(fixture, context);
+    vm.runInContext(preview, context);
     vm.runInContext(`${app}\nwindow.appLoaded = true;`, context);
   };
   const evaluate = async expression => {

@@ -6,7 +6,7 @@
     <meta name="description" content="A browser-based multi-GenBank animal mitochondrial genome viewer for PyVAM." />
     <title>PyVAM Web — animal mitochondrial genome viewer</title>
     <link rel="icon" href="ico.svg?v=6" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261203startupfix" />
+    <link rel="stylesheet" href="styles.css?v=20261210labelssection" />
   </head>
   <body>
     <header class="site-header">
@@ -35,6 +35,7 @@
         </select>
         <button id="switch-runtime-source" type="button">Switch source and reload</button>
         <button id="reload-runtime" class="primary" type="button" hidden>Reload and try again</button>
+        <button id="clear-runtime-cache" type="button" hidden>Clear runtime cache and reload</button>
       </div>
     </section>
 
@@ -43,19 +44,7 @@
         <section class="actions primary-actions" aria-label="Rendering actions">
           <button id="render-button" class="primary" type="button" disabled>Render view</button>
           <p class="muted">Choose your settings, then click Render view. Load example draws automatically. Click the render button again while drawing to cancel.</p>
-          <label for="export-dpi">PNG / JPG DPI</label>
-          <select id="export-dpi">
-            <option value="72">72 dpi</option>
-            <option value="150">150 dpi</option>
-            <option value="300" selected>300 dpi</option>
-            <option value="600">600 dpi</option>
-            <option value="1200">1200 dpi</option>
-          </select>
-          <button id="download-pdf-button" type="button" disabled>Download PDF</button>
-          <button id="download-button" type="button" disabled>Download SVG</button>
-          <button id="download-png-button" type="button" disabled>Download PNG</button>
-          <button id="download-jpg-button" type="button" disabled>Download JPG</button>
-          <button id="cancel-button" class="quiet" type="button" hidden>Cancel current task</button>
+          <button id="cancel-button" class="primary" type="button" hidden>Cancel current task</button>
           <p id="task-progress" class="task-progress" hidden aria-live="polite"></p>
         </section>
         <section>
@@ -73,18 +62,31 @@
           <p class="muted">Each class is assigned one colour. Change a swatch to override that class for all its genes.</p>
           <label for="start-feature">Rotate / align at</label>
           <select id="start-feature" disabled><option>Loading PyVAM gene names…</option></select>
-          <details class="option-group" open>
+          <label class="check"><input id="force-reoriented" type="checkbox" /> Force reorientation for linear genomes</label>
+          <details class="option-group">
             <summary>Basic options</summary>
             <label class="check"><input id="abbr" type="checkbox" /> Abbreviate species names</label>
             <label class="check"><input id="filename-species" type="checkbox" /> Use filename as species name</label>
-            <label class="check linear-option"><input id="force-reoriented" type="checkbox" /> Force reorientation for linear genomes</label>
             <label class="check"><input id="remove-ncr" type="checkbox" /> Remove D-loop / NCR</label>
             <label class="check"><input id="add-id" type="checkbox" /> Add accession ID to species label</label>
           </details>
-          <details class="option-group" open>
+          <details id="label-options" class="option-group">
             <summary>Labels</summary>
             <label class="check"><input id="show-labels" type="checkbox" checked /> Show feature labels</label>
             <label for="gene-label-size">Gene label size</label><input id="gene-label-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
+            <div class="not-order-option map-label-controls">
+            <label for="gene-label-position">Gene label position</label>
+            <select id="gene-label-position">
+              <option value="outer" selected>All outside</option>
+              <option value="inner">All inside</option>
+              <option value="strand">By strand: + outside / − inside</option>
+            </select>
+            <label class="check"><input id="show-label-lines" type="checkbox" checked /> Show label connector lines</label>
+            <label class="check"><input id="avoid-label-overlap" type="checkbox" checked /> Avoid overlapping labels</label>
+            <p class="muted">With connectors enabled, overlap avoidance spreads crowded labels while keeping their order, font size and names.</p>
+            <p class="muted circular-option">Without connectors, labels sit next to their gene. Adjust the GC ring radius under GC content ring to leave space for inside labels.</p>
+            <p class="muted linear-map-option">Labels can sit above, below, or on each strand's side of the gene row. Connectors point to the original gene positions.</p>
+            </div>
             <label class="linear-option" for="gene-label-color">Gene label colour</label><input class="linear-option hex-colour" id="gene-label-color" type="color" value="#000000" />
             <label class="linear-option" for="species-label-size">Species label size</label><input class="linear-option" id="species-label-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
             <label class="linear-option" for="species-label-color">Species label colour</label><input class="linear-option hex-colour" id="species-label-color" type="color" value="#000000" />
@@ -100,22 +102,22 @@
             <label for="linear-hspace">Genome row spacing</label><input id="linear-hspace" type="number" min="0" max="2" step="0.05" placeholder="0.5" />
             <label for="subplot-height-cex">Genome row height</label><input id="subplot-height-cex" type="number" min="0.5" max="5" step="0.1" placeholder="1.5" />
           </details>
-          <details class="option-group" open>
+          <details class="option-group">
             <summary>Legend</summary>
             <label class="check"><input id="show-legend" type="checkbox" checked /> Show PyVAM legend</label>
             <label for="legend-size">Legend size</label><input id="legend-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
             <div class="two-fields"><label for="legend-x">Position X</label><input id="legend-x" type="number" step="0.05" placeholder="PyVAM default" /><label for="legend-y">Position Y</label><input id="legend-y" type="number" step="0.05" placeholder="PyVAM default" /></div>
           </details>
-          <details class="option-group circular-option" open>
+          <details class="option-group circular-option">
             <summary>Circular appearance</summary>
             <label for="circos-radius">Radius</label><input id="circos-radius" type="number" min="1" step="1" placeholder="25" />
-            <label class="check"><input id="gene-label-inner" type="checkbox" /> Place gene labels inside ring</label>
             <label for="circos-direction">Direction</label><select id="circos-direction"><option value="-1">Clockwise</option><option value="1">Counter-clockwise</option></select>
           </details>
-          <details class="option-group circular-option" open>
+          <details class="option-group circular-option">
             <summary>GC content ring</summary>
             <label class="check"><input id="show-gc-circos" type="checkbox" checked /> Show GC content ring</label>
-            <div class="gc-option"><label for="gc-circos-height">Ring height</label><input id="gc-circos-height" type="number" min="0" max="1" step="0.05" placeholder="0.3" />
+            <div class="gc-option"><label for="gc-circos-radius">Ring radius</label><input id="gc-circos-radius" type="number" min="1" step="1" placeholder="15" />
+            <label for="gc-circos-height">Ring height</label><input id="gc-circos-height" type="number" min="0" max="1" step="0.05" placeholder="0.3" />
             <label for="gc-circos-color">Ring colour</label><input id="gc-circos-color" type="color" value="#808080" />
             <label for="gc-circos-bin">Bin size (bp)</label><input id="gc-circos-bin" type="number" min="1" step="1" placeholder="50" />
             <label for="gc-circos-step">Step size (bp)</label><input id="gc-circos-step" type="number" min="1" step="1" placeholder="50" /></div>
@@ -156,12 +158,46 @@
           <p id="plot-note" class="muted">Load one or more annotated genomes to begin.</p>
         </div>
         <div id="stats" class="stats" aria-label="Loaded genome summaries" hidden></div>
-        <div id="plot" class="plot empty">
+        <section id="preview-panel" class="preview-panel" aria-label="Genome map preview">
+          <div class="preview-toolbar" role="group" aria-label="Preview controls">
+            <button id="preview-out" type="button" aria-label="Zoom out" title="Zoom out (−)" disabled>−</button>
+            <output id="preview-scale" aria-label="Preview zoom">—</output>
+            <button id="preview-in" type="button" aria-label="Zoom in" title="Zoom in (+)" disabled>+</button>
+            <button id="preview-fit" type="button" aria-pressed="false" disabled>Fit to window</button>
+            <button id="preview-actual" type="button" aria-pressed="false" title="Original SVG dimensions in CSS pixels" disabled>100%</button>
+            <button id="preview-fullscreen" type="button" aria-pressed="false" disabled>Fullscreen</button>
+            <div class="preview-export" role="group" aria-label="Export displayed figure">
+            <label for="export-format">Export format</label>
+            <select id="export-format">
+              <option value="svg" selected>SVG — vector</option>
+              <option value="pdf">PDF — vector</option>
+              <option value="png">PNG — image</option>
+              <option value="jpg">JPG — image</option>
+              <option value="tiff">TIFF — image</option>
+              <option value="eps">EPS — vector</option>
+            </select>
+            <div id="export-dpi-group" class="export-dpi-group" hidden>
+              <label for="export-dpi">DPI</label>
+              <select id="export-dpi">
+                <option value="72">72 dpi</option>
+                <option value="150">150 dpi</option>
+                <option value="300" selected>300 dpi</option>
+                <option value="600">600 dpi</option>
+                <option value="1200">1200 dpi</option>
+              </select>
+            </div>
+            <button id="export-button" type="button" title="Exports the displayed figure. Apply pending changes with Render view first." disabled>Export SVG</button>
+            </div>
+          </div>
+          <p class="preview-hint muted" id="preview-hint">Drag to pan · Ctrl/⌘ + scroll to zoom · Keyboard: + / −, 0 for 100%, Home to fit</p>
+          <p id="preview-message" role="status"></p>
+        <div id="plot" class="plot empty" tabindex="0" role="region" aria-label="Genome map viewport" aria-describedby="preview-hint">
           <div>
             <span class="empty-icon">◎</span>
             <p>Your PyVAM maps will appear here.</p>
           </div>
         </div>
+        </section>
         <details id="render-log-panel" class="render-log-panel" hidden open>
           <summary>Rendering log</summary>
           <pre id="render-log" role="log" aria-live="polite" aria-relevant="text"></pre>
@@ -170,6 +206,7 @@
     </main>
 
     <footer>PyVAM Web runs the bundled PyVAM renderer locally through Pyodide. GenBank files remain on your device. <a href="help.html">Help &amp; Tutorial</a> · <a href="https://github.com/thecgs/PyVAM/blob/main/LICENSE.txt" target="_blank" rel="noopener noreferrer">MIT License</a>.</footer>
-    <script type="module" src="app.js?v=20261203fastly"></script>
+    <script src="preview.js?v=20261210exports"></script>
+    <script type="module" src="app.js?v=20261210labeldefaults"></script>
   </body>
 </html>

@@ -6,7 +6,7 @@ let activeRequestId = null;
 const log = message => postMessage({ id: activeRequestId, type: "log", message: String(message) });
 const respond = (id, result) => postMessage({ id, ok: true, result });
 const fail = (id, error) => postMessage({ id, ok: false, error: String(error?.message || error) });
-async function initialize(runtime, indexURL = PYODIDE_URL) {
+async function initialize(runtime, indexURL = PYODIDE_URL, sources) {
   if (initialized) return;
   log("Loading Python runtime…");
   importScripts(indexURL + "pyodide.js");
@@ -15,9 +15,16 @@ async function initialize(runtime, indexURL = PYODIDE_URL) {
   await pyodide.loadPackage(["matplotlib", "biopython"]);
   pyodide.FS.mkdirTree("/home/pyvam");
   for (const name of ["config.py", "parserGB.py", "drawMT.py"]) {
-    const response = await fetch("./pyvam/" + name);
-    if (!response.ok) throw new Error("PyVAM source unavailable: " + name);
-    pyodide.FS.writeFile("/home/pyvam/" + name, await response.text());
+    // Use the same source snapshot as the page, including after cancellation.
+    // Fetch only for older clients that do not send a snapshot yet.
+    let source = sources?.[name];
+    if (!sources) {
+      const response = await fetch("./pyvam/" + name, { cache: "no-store" });
+      if (!response.ok) throw new Error("PyVAM source unavailable: " + name);
+      source = await response.text();
+    }
+    if (typeof source !== "string") throw new Error("Incomplete PyVAM source snapshot: " + name);
+    pyodide.FS.writeFile("/home/pyvam/" + name, source);
   }
   pyodide.FS.writeFile("/home/pyvam/__init__.py", "from .parserGB import get_features\nfrom .drawMT import draw_circos_MT, draw_linear_MT, draw_linear_MT_nonproportional\n");
   await pyodide.runPythonAsync("import sys; sys.path.insert(0, '/home')");
@@ -33,7 +40,7 @@ self.onmessage = async ({ data }) => {
   activeRequestId = id;
   try {
     if (type === "init") {
-      await initialize(payload.runtime, payload.indexURL);
+      await initialize(payload.runtime, payload.indexURL, payload.sources);
       respond(id, true);
     } else if (type === "render") {
       if (!initialized) throw new Error("Renderer not initialized");

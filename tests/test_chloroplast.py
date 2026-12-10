@@ -169,11 +169,11 @@ def test_web_runtime_selected_cp_palette_and_warning(tmp_path, view):
     assert options["class_colours"]["OGDRAW_CP"]["photosystem I"] == "#00662C"
     web = {key: None for key in re.findall(r'web\["([^\"]+)"\]', runtime)}
     web.update(dict.fromkeys(["gene_label_color", "species_label_size", "species_label_color", "height",
-                              "radius", "info_fontsize", "GC_circos_height", "GC_circos_bin", "GC_circos_step",
+                              "radius", "GC_radius", "info_fontsize", "GC_circos_height", "GC_circos_bin", "GC_circos_step",
                               "xaxisfontsize", "hspace", "subplot_height_cex"]))
     web.update(isfilename2species=False, abbr=False, add_id=True, remove_ncr=False,
                show_legend=True, force_reoriented=False, direction=-1, show_gc_circos=False,
-               show_info=False, gene_label_inner=False, tidyname=False, show_xaxis=False)
+               show_info=False, gene_label_position="outer", tidyname=False, show_xaxis=False)
     args = [json.dumps([str(path)]), view, "OGDRAW_CP", "", True, "{}", json.dumps(web)]
     assert ns["pyvam_render"](*args)
     assert any("detected chloroplast" in message for message in ns["_web_warnings"])

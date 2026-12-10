@@ -8,6 +8,9 @@ from matplotlib import collections
 from matplotlib.patches import Patch, FancyArrow
 from matplotlib.lines import Line2D
 from matplotlib.colors import to_rgba
+from matplotlib.artist import Artist
+from matplotlib.text import Text
+from matplotlib.path import Path
 from .parserGB import collapse_drawing_parts, feature_key, get_features
 from .config import (MTColors_legends, FullName2AbbrName, CommonNamesDict_cp,
                      CPColorGroups, cp_gene_group)
@@ -151,7 +154,7 @@ def legend_columns(handles, axes, fontsize, max_rows=4):
 
 
 def rotation_text(theta, direction=-1):
-    """Return an upright tangential label rotation for a polar direction."""
+    """Return an upright radial label rotation for a polar direction."""
     d =  (theta * 180 / math.pi)
     if direction == -1:
         if d <180:
@@ -162,44 +165,302 @@ def rotation_text(theta, direction=-1):
     else:
         return d - 270
 
+
+def _label_position(value):
+    """Validate the same three positions for circular and linear maps."""
+    if not isinstance(value, str) or value not in {"outer", "inner", "strand"}:
+        raise ValueError("gene_label_position must be 'outer', 'inner', or 'strand'")
+    return value
+
+
+def _monotone_fit(values):
+    """Least-squares nondecreasing positions, pooling colliding neighbours."""
+    blocks = []
+    for i, value in enumerate(values):
+        blocks.append([value, 1, i, i + 1])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            right, left = blocks.pop(), blocks.pop()
+            weight = left[1] + right[1]
+            blocks.append([(left[0] * left[1] + right[0] * right[1]) / weight,
+                           weight, left[2], right[3]])
+    fitted = [0.0] * len(values)
+    for mean, _, start, end in blocks:
+        fitted[start:end] = [mean] * (end - start)
+    return fitted
+
+
+def _spread_linear_labels(positions, half_widths, left, right):
+    """Separate a row of labels within its axes, retaining genomic order."""
+    if not positions:
+        return [], True
+    total = 2 * sum(half_widths)
+    fits = total <= right - left
+    factor = min(1.0, max(0, right - left) / total) if total else 1.0
+    widths = [width * factor for width in half_widths]
+    order = sorted(range(len(positions)), key=lambda i: (positions[i], i))
+    offsets = [0.0]
+    for before, after in zip(order, order[1:]):
+        offsets.append(offsets[-1] + widths[before] + widths[after])
+    fitted = _monotone_fit([positions[index] - offset for index, offset in zip(order, offsets)])
+    low = left + widths[order[0]]
+    high = max(low, right - widths[order[-1]] - offsets[-1])
+    result = [0.0] * len(positions)
+    for index, offset, value in zip(order, offsets, fitted):
+        result[index] = min(max(value, low), high) + offset
+    return result, fits
+
+
+def _spread_circular_labels(angles, half_widths):
+    """Spread crowded angular clusters, retaining cyclic order and their centres.
+
+    Label footprints are angular intervals. Subtracting the required gaps turns
+    the minimum-separation problem into isotonic regression (pool adjacent
+    violators). Only colliding clusters move. A bounded range closes the seam,
+    so labels either side of 0 degrees are handled just like any other pair.
+    Returns angles in input order and whether the requested spacing fits.
+    """
+    count = len(angles)
+    if count < 2:
+        return list(angles), True
+    circle = 2 * math.pi
+    order = sorted(range(count), key=lambda i: (angles[i] % circle, i))
+    total = 2 * sum(half_widths)
+    fits = total <= circle
+    # An overfull circle has no overlap-free solution. Retain every label and
+    # share the available circumference without changing text or figure size.
+    factor = min(1.0, circle / total) if total else 1.0
+    widths = [value * factor for value in half_widths]
+    gaps = [((angles[order[(i + 1) % count]] - angles[order[i]]) % circle
+             - widths[order[i]] - widths[order[(i + 1) % count]])
+            for i in range(count)]
+    seam = (max(range(count), key=lambda i: gaps[i]) + 1) % count
+    order = order[seam:] + order[:seam]
+    original, offsets = [], [0.0]
+    for i, index in enumerate(order):
+        angle = angles[index] % circle
+        if i:
+            while angle < original[-1] - 1e-12:
+                angle += circle
+            offsets.append(offsets[-1] + widths[order[i - 1]] + widths[index])
+        original.append(angle)
+    fitted = _monotone_fit([angle - offset for angle, offset in zip(original, offsets)])
+    slack = max(0.0, circle - 2 * sum(widths))
+    if fitted[-1] - fitted[0] > slack:
+        # Project onto a movable interval of length slack. This enforces the
+        # last-to-first spacing without pinning any label to an arbitrary seam.
+        low, high = fitted[0] - slack, fitted[-1]
+        for _ in range(60):
+            start = (low + high) / 2
+            shift = sum(min(max(value, start), start + slack) - value for value in fitted)
+            if shift > 0:
+                high = start
+            else:
+                low = start
+        start = (low + high) / 2
+        fitted = [min(max(value, start), start + slack) for value in fitted]
+    result = [0.0] * count
+    for i, index in enumerate(order):
+        result[index] = (fitted[i] + offsets[i]) % circle
+    return result, fits
+
+
+class _CircularLabelConnector:
+    """A connector routed through the annulus between gene and label rings."""
+
+    def __init__(self, vertices):
+        self.path = Path(vertices)
+
+    def __call__(self, posA, posB, **kwargs):
+        # The layout supplies display coordinates and a gap at the text edge.
+        # Annotation's axis-aligned text clipping would cut radial labels badly.
+        return self.path
+
+
+class _CircularLabelLayout(Artist):
+    """Lay out radial labels just before text is drawn, using the final renderer.
+
+    This follows OGDRAW's clustered angular spreading approach, measuring font
+    extents instead of using fixed angular spacing. Inner and outer labels are
+    independent; GC, the genome break and other plot elements are not obstacles.
+    Running before text on each draw also handles supplied axes, resizing and
+    vector/raster export without accumulating displacement from earlier draws.
+    """
+
+    def __init__(self, labels, direction):
+        super().__init__()
+        self.labels = labels
+        self.direction = direction
+        self._warned = False
+        self.set_zorder(2.9)  # After tracks, before annotations (zorder 3).
+        self.set_in_layout(False)
+
+    def draw(self, renderer):
+        if not self.get_visible():
+            return
+        ax = self.axes
+        centre = ax.transData.transform((0, ax.get_rorigin()))
+        pixels_per_point = renderer.points_to_pixels(1)
+        padding = renderer.points_to_pixels(0.75)
+        groups = {False: [], True: []}
+        for label, inside in self.labels:
+            if not label.get_visible() or not label.get_text():
+                continue
+            theta, edge = label.xy
+            anchor = ax.transData.transform((theta, edge))
+            label_radius = math.hypot(anchor[0] - centre[0], anchor[1] - centre[1])
+            label_radius += (-18 if inside else 18) * pixels_per_point
+            # Text.get_window_extent deliberately excludes Annotation's arrow.
+            # Measure unrotated, then use the rectangle's angular footprint;
+            # axis-aligned bounds of rotated text would over-spread diagonals.
+            rotation = label.get_rotation()
+            label.set_rotation(0)
+            label.update_positions(renderer)
+            bounds = Text.get_window_extent(label, renderer)
+            label.set_rotation(rotation)
+            near = label_radius - (bounds.width if inside else 0) - padding
+            half = math.atan2(bounds.height / 2 + padding, near) if near > 0 else math.pi
+            groups[inside].append((label, theta, anchor, label_radius, half))
+        fits = True
+        for inside, items in groups.items():
+            if not items:
+                continue
+            angles, group_fits = _spread_circular_labels(
+                [item[1] for item in items], [item[4] for item in items])
+            fits = fits and group_fits
+            # Keep connector fans outside every text footprint. Straight
+            # chords can cut across neighbouring labels in a dense inner fan.
+            toward_gene = 1 if inside else -1
+            text_boundary = (max if inside else min)(item[3] for item in items)
+            text_boundary += toward_gene * renderer.points_to_pixels(3)
+            gene_boundary = (min if inside else max)(
+                math.hypot(item[2][0] - centre[0], item[2][1] - centre[1]) for item in items)
+            for (label, original_theta, anchor, label_radius, _), theta in zip(items, angles):
+                screen_angle = math.pi / 2 + self.direction * theta
+                x = centre[0] + label_radius * math.cos(screen_angle)
+                y = centre[1] + label_radius * math.sin(screen_angle)
+                label.set_position(((x - anchor[0]) / pixels_per_point,
+                                    (y - anchor[1]) / pixels_per_point))
+                rightward = math.cos(screen_angle) >= 0
+                label.set_horizontalalignment("left" if rightward != inside else "right")
+                label.set_rotation(rotation_text(theta, self.direction))
+                def point(angle, radius):
+                    screen = math.pi / 2 + self.direction * angle
+                    return (centre[0] + radius * math.cos(screen),
+                            centre[1] + radius * math.sin(screen))
+                delta = (original_theta - theta + math.pi) % (2 * math.pi) - math.pi
+                vertices = [point(theta, label_radius + toward_gene * renderer.points_to_pixels(2))]
+                # Interpolate radius and angle together, preserving the order
+                # of the fan. Radial stubs accommodate the two strand tracks.
+                steps = max(2, math.ceil(abs(delta) / math.radians(2)))
+                for step in range(steps + 1):
+                    fraction = step / steps
+                    vertices.append(point(theta + delta * fraction,
+                                          text_boundary + (gene_boundary - text_boundary) * fraction))
+                vertices.append(tuple(anchor))
+                label.arrow_patch.set_connectionstyle(_CircularLabelConnector(vertices))
+        if not fits and not self._warned:
+            logging.getLogger(__name__).warning(
+                "Circular label space is insufficient; some labels may still overlap. "
+                "All labels, font sizes and figure dimensions have been preserved.")
+            self._warned = True
+        self.stale = False
+
+
+class _LinearLabelLayout(Artist):
+    """Place labels beside a linear row, optionally spreading connected text.
+
+    Positions are recomputed from fixed gene anchors for every renderer. Font,
+    figure dimensions and sequence coordinates are never changed by the layout.
+    """
+
+    def __init__(self, labels, show_lines, avoid_overlap):
+        super().__init__()
+        self.labels = labels
+        self.show_lines = show_lines
+        self.avoid_overlap = avoid_overlap and show_lines
+        self._warned = False
+        self.set_zorder(2.9)
+        self.set_in_layout(False)
+
+    def draw(self, renderer):
+        if not self.get_visible():
+            return
+        ax = self.axes
+        padding = renderer.points_to_pixels(0.75)
+        distance = renderer.points_to_pixels(6 if self.show_lines else 2)
+        fits = True
+        for above in (True, False):
+            items = [(label, rail) for label, side, rail in self.labels
+                     if side == above and label.get_visible() and label.get_text()]
+            anchors, widths = [], []
+            for label, rail in items:
+                anchor = ax.transData.transform(label.xy)
+                label.update_positions(renderer)
+                bounds = Text.get_window_extent(label, renderer)
+                anchors.append(anchor[0])
+                widths.append(bounds.width / 2 + padding)
+            if self.avoid_overlap:
+                positions, group_fits = _spread_linear_labels(anchors, widths, ax.bbox.xmin, ax.bbox.xmax)
+                fits = fits and group_fits
+            else:
+                positions = anchors
+            for (label, rail), x in zip(items, positions):
+                y = ax.transData.transform((label.xy[0], rail))[1]
+                y += distance if above else -distance
+                label.set_position(tuple(ax.transData.inverted().transform((x, y))))
+        if not fits and not self._warned:
+            logging.getLogger(__name__).warning(
+                "Linear label space is insufficient; some labels may still overlap. "
+                "All labels, font sizes and figure dimensions have been preserved.")
+            self._warned = True
+        self.stale = False
+
 def get_GC(seq):
     try:
         return round((seq.count("G") + seq.count("C")) / (seq.count("A") + seq.count("T") + seq.count("G") + seq.count("C"))*100, 2)
     except ZeroDivisionError:
         return 0 
 
+def _circos_gap_position(features):
+    """Return the original linear ends in the rotated coordinate system."""
+    if features[0].topology != "linear":
+        return None
+    length = len(features[0].location)
+    return next((int(f.location.end) - 1 for f in features[1:] if f.type == "Gap"), length)
+
+
+def _circos_segments(start, end, scale_factor, gap_position):
+    """Map sequence intervals to arcs without crossing the 18-degree break."""
+    bounds = [start, end]
+    if gap_position is not None and start < gap_position < end:
+        bounds.insert(1, gap_position)
+    for left, right in zip(bounds, bounds[1:]):
+        offset = 0.1 * math.pi if gap_position is not None and left >= gap_position else 0
+        width = (right - left) * scale_factor
+        theta = ((left + right) / 2 + 1) * scale_factor + offset
+        yield left, right, theta, width
+
+
 def get_GC_bar_param(features, bin=50, step=50, scale_factor=None):
     if isinstance(bin, bool) or not isinstance(bin, int) or bin <= 0:
         raise ValueError("GC bin must be a positive integer.")
     if isinstance(step, bool) or not isinstance(step, int) or step <= 0:
         raise ValueError("GC step must be a positive integer.")
-    x = []
-    y = []
-    w = []
+    x, y, w = [], [], []
+    sequence = features[0].mtgenome
     if scale_factor is None:
         angle = 1.9 * math.pi if features[0].topology == "linear" else 2 * math.pi
-        scale_factor = angle / (len(features[0].mtgenome) + 1)
-    for i in range(0, len(features[0].mtgenome), step):
-        if (i + bin) < len(features[0].mtgenome):
-            start = i + 1
-            end = i + bin + 1
-            theta = ((end - start) / 2 + start) * scale_factor
-            width = (end - start) * scale_factor
-            GC = get_GC(features[0].mtgenome[i: i+bin])
-            y.append(GC/100)
+        scale_factor = angle / (len(sequence) + 1)
+    gap_position = _circos_gap_position(features)
+    for start in range(0, len(sequence), step):
+        end = min(start + bin, len(sequence))
+        for left, right, theta, width in _circos_segments(start, end, scale_factor, gap_position):
             x.append(theta)
             w.append(width)
-        else:
-            start = i + 1
-            end = len(features[0].mtgenome) + 1
-            theta = ((end - start) / 2 + start) * scale_factor
-            width = (end - start) * scale_factor
-            GC = get_GC(features[0].mtgenome[i: len(features[0].mtgenome)])
-            y.append(GC/100)
-            x.append(theta)
-            w.append(width)
+            y.append(get_GC(sequence[left:right]) / 100)
     return x, y, w
-    
+
+
 def stat_features(features):
     counts = {"tRNA": 0, "rRNA": 0, "CDS": 0}
     seen = set()
@@ -220,7 +481,6 @@ def draw_circos_MT(file,
                    radius=25,
                    show_gene_label = True,
                    gene_label_size=7,
-                   gene_label_inner=False,
                    show_info=True,
                    info_fontsize=15,
                    show_legend=True,
@@ -231,6 +491,7 @@ def draw_circos_MT(file,
                    GC_circos_color = 'grey',
                    GC_circos_bin = 50,
                    GC_circos_step = 50,
+                   GC_radius=15,
                    start=None,
                    axes=None,
                    direction=-1,
@@ -240,6 +501,10 @@ def draw_circos_MT(file,
                    dpi = 300,
                    remove_NCR = False,
                    default_topology="circular",
+                   force_reoriented=False,
+                   gene_label_position="outer",
+                   show_label_lines=True,
+                   avoid_label_overlap=True,
                   ):
     """
     Descripton:
@@ -255,7 +520,11 @@ def draw_circos_MT(file,
         radius: {int} radius of the circle.
         show_gene_label: {bool} show gene label.
         gene_label_size: {int} gene label fontsize.
-        gene_label_inner: {bool} whether the control gene label is inner.
+        gene_label_position: {"outer", "inner", "strand"} label placement; default "outer".
+                             "strand" puts positive-strand labels outside and negative inside.
+        show_label_lines: {bool} draw connectors; otherwise labels sit next to gene edges. Default True.
+        avoid_label_overlap: {bool} spread connected labels along the circle, preserving
+                             their order, text, font size and figure size. Default True.
         show_info: {bool} show species name, GC context, genome length, and gene count information.
         info_fontsize: {int} information fontsize.
         show_legend: {bool} show fig legend.
@@ -266,6 +535,7 @@ def draw_circos_MT(file,
         GC_circos_color {color} color of GC_circos.
         GC_circos_step {int} step of GC_circos (bp).
         GC_circos_bin {int} bin of GC_circos (bp).
+        GC_radius {int} radius of the GC circle.
         start: {None, str} initial feature, such as, ND1, ND2, ND3, ND4, ND4L, ND5, ND6,
                      COX1, COX2, COX3, ATPase6, ATPase8, Cytb, tRNA-His, tRNA-Pro,
                      tRNA-Thr, tRNA-Trp, tRNA-Met, tRNA-Asp, tRNA-Ala, tRNA-Gln,
@@ -279,8 +549,10 @@ def draw_circos_MT(file,
         add_id: {bool} Species add to accession id from NCBI.
         dpi: {int} dpi value. the resolution in dots per inch.
         remove_NCR {bool}: Do not display D-loop; this may be useful for comparing a mix of genbank with and without NCR annotation.
+        force_reoriented: {bool} allow rotation of linear genomes at start; preserve their break.
         default_topology: {str} topology to use when the input record does not declare one.
     """
+    gene_label_position = _label_position(gene_label_position)
     if isinstance(GC_circos_bin, bool) or not isinstance(GC_circos_bin, int) or GC_circos_bin <= 0:
         raise ValueError("GC bin must be a positive integer.")
     if isinstance(GC_circos_step, bool) or not isinstance(GC_circos_step, int) or GC_circos_step <= 0:
@@ -302,7 +574,7 @@ def draw_circos_MT(file,
     ax.set_xticklabels([])
     
     features = get_features(file, abbr=abbr, isfilename2species=isfilename2species,
-                            colors=colors, start=start,
+                            colors=colors, start=start, force_reoriented=force_reoriented,
                             default_topology=default_topology)
     if remove_NCR:
         features = [feature for feature in features if feature.name != "D-loop"]
@@ -340,52 +612,55 @@ def draw_circos_MT(file,
             features[i].name = FullName2AbbrName.get(f.name, f.name)
     
     
-    if features[0].topology == 'linear':
-        logger = logging.getLogger(__name__) 
-        logger.setLevel(logging.DEBUG)
-        logger.warning(
-            "%s is linear topology. Therefore, the rotation operation was not performed.",
-            features[0].file,
-        )
-        scale_factor = (1.9 * math.pi) / (int(features[0].location.end) + 1)
-        ax.set_thetamin(0)
-        ax.set_thetamax(342)        
-    else:
-        scale_factor = (2 * math.pi) / (int(features[0].location.end) + 1)
-            
+    gap_position = _circos_gap_position(features)
+    length = int(features[0].location.end)
+    angle = 1.9 * math.pi if gap_position is not None else 2 * math.pi
+    scale_factor = angle / (length + 1)
+    ax.set_thetamin(0)
+    ax.set_thetamax(342 if gap_position == length else 360)
+
+    circular_labels = []
     for feature in features[1:]:
-        start = int(feature.location.start) + 1
-        end = int(feature.location.end) + 1
-        theta = ((end - start) / 2 + start) * scale_factor
-        width = (end - start) * scale_factor
-        
-        if gene_label_inner==False:
-            if feature.location.strand == 1:
-                ax.bar(theta, 1, width=width, bottom=radius-5, color=feature.color, label=feature.name, linewidth=0.5, edgecolor='black')
-                if show_gene_label:
-                    ax.annotate(feature.name,  xy=(theta, radius-4), xytext=(theta, radius-1), arrowprops=dict(arrowstyle="-", connectionstyle="arc3"), 
-                                horizontalalignment='center', verticalalignment='center', fontsize=gene_label_size, rotation=rotation_text(theta, direction))
-            elif feature.location.strand == -1:
-                ax.bar(theta, 1, width=width, bottom=radius-6, color=feature.color, label=feature.name, linewidth=0.5, edgecolor='black')
-                if show_gene_label:
-                    ax.annotate(feature.name,  xy=(theta, radius-5), xytext=(theta, radius), arrowprops=dict(arrowstyle="-", connectionstyle="arc3"), 
-                                horizontalalignment='center', verticalalignment='center', fontsize=gene_label_size, rotation=rotation_text(theta, direction))
-            ax.plot([i* math.pi/180 for i in range(0, 361)], [radius-5]*361, c='black')
-        
-        else:
-            if feature.location.strand == 1:
-                ax.bar(theta, 1, width=width, bottom=radius, color=feature.color, label=feature.name, linewidth=0.5, edgecolor='black')
-                if show_gene_label:
-                    ax.annotate(feature.name,  xy=(theta, radius), xytext=(theta, radius-4), arrowprops=dict(arrowstyle="-", connectionstyle="arc3"), 
-                                horizontalalignment='center', verticalalignment='center', fontsize=gene_label_size, rotation=rotation_text(theta, direction))
-            else:
-                ax.bar(theta, 1, width=width, bottom=radius-1, color=feature.color, label=feature.name, linewidth=0.5, edgecolor='black')
-                if show_gene_label:
-                    ax.annotate(feature.name,  xy=(theta, radius-1), xytext=(theta, radius-5), arrowprops=dict(arrowstyle="-", connectionstyle="arc3"), 
-                                horizontalalignment='center', verticalalignment='center', fontsize=gene_label_size, rotation=rotation_text(theta, direction))
-                
-            ax.plot([i* math.pi/180 for i in range(0, 361)], [radius]*361, c='black')
-            
+        # Gap is an empty arc, never a gene bar or a feature label.
+        if feature.type == "Gap" or feature.location.strand not in (1, -1):
+            continue
+        for _, _, theta, width in _circos_segments(
+                int(feature.location.start), int(feature.location.end), scale_factor, gap_position):
+            positive = feature.location.strand == 1
+            bottom = radius - 5 if positive else radius - 6
+            ax.bar(theta, 1, width=width, bottom=bottom, color=feature.color,
+                   label=feature.name, linewidth=0.5, edgecolor='black')
+            if show_gene_label:
+                inside = gene_label_position == "inner" or (gene_label_position == "strand" and not positive)
+                edge = bottom if inside else bottom + 1
+                # Offset in typographic points, so no-line labels stay next to
+                # their own gene even when radius, figure size or DPI changes.
+                screen_angle = math.pi / 2 + direction * theta
+                side = -1 if inside else 1
+                distance = 18 if show_label_lines else 2
+                offset = (side * distance * math.cos(screen_angle),
+                          side * distance * math.sin(screen_angle))
+                rightward = math.cos(screen_angle) >= 0
+                align = "left" if rightward != inside else "right"
+                label = ax.annotate(feature.name, xy=(theta, edge), xytext=offset,
+                            textcoords="offset points",
+                            arrowprops=dict(arrowstyle="-", connectionstyle="arc3") if show_label_lines else None,
+                            horizontalalignment=align, verticalalignment='center',
+                            fontsize=gene_label_size, rotation=rotation_text(theta, direction),
+                            rotation_mode="anchor")
+                circular_labels.append((label, inside))
+
+    # Draw the backbone once, leaving the same break as the genes and GC ring.
+    arcs = [(0, 2 * math.pi)]
+    if gap_position is not None:
+        gap_start = (gap_position + 1) * scale_factor
+        arcs = [(0, gap_start), (gap_start + 0.1 * math.pi, 2 * math.pi)]
+    for left, right in arcs:
+        if right - left <= 1e-12:
+            continue
+        points = [left + (right - left) * i / 360 for i in range(361)]
+        ax.plot(points, [radius - 5] * len(points), c='black')
+
     legend_elements = gene_legend
     has_cp = features[0].organelle == "chloroplast"
     ncol = (legend_columns(legend_elements, ax, legend_size, max_rows=6) if has_cp else
@@ -405,10 +680,13 @@ def draw_circos_MT(file,
                   title='')
     
     if show_GC_circos:
-        x,y,w = get_GC_bar_param(features, step=GC_circos_step, bin=GC_circos_bin,
-                               scale_factor=scale_factor)
-        ax.bar(x, [i*10 *GC_circos_height for i in y], width=w, bottom=radius-10, color=GC_circos_color, linewidth=0, edgecolor='black')
-    
+        #('label_position', 'show_label_lines')
+        x,y,w = get_GC_bar_param(features, step=GC_circos_step, bin=GC_circos_bin, scale_factor=scale_factor)
+        ax.bar(x, [i*10 *GC_circos_height for i in y], width=w, bottom=GC_radius, color=GC_circos_color, linewidth=0, edgecolor='black')
+
+    if avoid_label_overlap and show_label_lines and circular_labels:
+        ax.add_artist(_CircularLabelLayout(circular_labels, direction))
+
     if output!=None:
         fig.savefig(output, bbox_inches='tight', dpi=dpi)
     
@@ -416,12 +694,14 @@ def draw_circos_MT(file,
         return fig, ax
     return ax
  
-def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_label=True, gene_label_size=5, add_id=False, force_reoriented=False, species_label_size=10, species_label_color='black', gene_label_color='black'):
+def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_label=True, gene_label_size=5, add_id=False, force_reoriented=False, species_label_size=10, species_label_color='black', gene_label_color='black', gene_label_position="outer", show_label_lines=False, avoid_label_overlap=False):
     height = 0.2     # gene width
     linewidth = 0.03 # genome width
     _staus_brake_tmp = False
     _staus_brake = False
     box_width = 200
+    position = _label_position(gene_label_position)
+    labels = []
     
     for index, feature in enumerate(features):
         start = int(feature.location.start)
@@ -441,9 +721,6 @@ def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_la
                                  height=height, 
                                  facecolor=feature.color,
                                  edgecolor='black')
-            if show_gene_label:
-                x = (end-start)/2 + start
-                ax.text(x, y=0.45+height+linewidth+0.05, s=feature.name, rotation = 'vertical', size=gene_label_size, color=gene_label_color, ha='center')
             
         elif feature.location.strand == -1:
             rect = plt.Rectangle(xy=(start, 0.25), 
@@ -451,9 +728,6 @@ def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_la
                                  height=height, 
                                  facecolor=feature.color,
                                  edgecolor='black')
-            if show_gene_label:
-                x = (end-start)/2 + start
-                ax.text(x, y=0.45-height-linewidth+0.005, s=feature.name, rotation = 'vertical', size=gene_label_size, color=gene_label_color, va='top', ha='center')
         else:
             _staus_brake = True
             _staus_brake_tmp = True
@@ -473,6 +747,23 @@ def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_la
             continue
             
         ax.add_patch(rect)
+        if show_gene_label and feature.type != "source":
+            above = position == "outer" or (position == "strand" and feature.location.strand == 1)
+            x = (start + end) / 2
+            edge = rect.get_y() + rect.get_height() if above else rect.get_y()
+            # A shared rail keeps all text above or below the entire gene row,
+            # including genes on the opposite strand, and clear of connectors.
+            rail = 0.45 + linewidth + height if above else 0.25
+            label = ax.annotate(
+                feature.name, xy=(x, edge), xytext=(x, rail + (0.05 if above else -0.05)),
+                textcoords="data", rotation=90, fontsize=gene_label_size, color=gene_label_color,
+                ha="center", va="bottom" if above else "top", annotation_clip=False,
+                arrowprops=dict(arrowstyle="-", color=gene_label_color,
+                                relpos=(0.5, 0) if above else (0.5, 1)) if show_label_lines else None)
+            labels.append((label, above, rail))
+
+    if labels:
+        ax.add_artist(_LinearLabelLayout(labels, show_label_lines, avoid_label_overlap))
         
     ax.get_xaxis().set_visible(False)
     ax.get_yaxis().set_visible(False)
@@ -537,6 +828,9 @@ def draw_linear_MT(files,
                    force_reoriented=False,
                    remove_NCR = False,
                    default_topology="circular",
+                   gene_label_position="strand",
+                   show_label_lines=False,
+                   avoid_label_overlap=False,
                   ):
     
     """
@@ -554,6 +848,11 @@ def draw_linear_MT(files,
         show_gene_label: {bool} show gene label.
         gene_label_size: {int} gene label size.
         gene_label_color: {str} gene label color.
+        gene_label_position: {"outer", "inner", "strand"} all labels above, all below,
+                             or positive above / negative below. Default "strand".
+        show_label_lines: {bool} connect labels to their genes; default False.
+        avoid_label_overlap: {bool} spread connected labels horizontally, retaining order,
+                             text, font size and figure size; default False.
         species_label_size: {int} species name size.
         species_label_color: {str} species name color.
         show_info: {bool} show genome length, and strand.
@@ -579,6 +878,7 @@ def draw_linear_MT(files,
         default_topology: {str} topology to use when the input record does not declare one.
     """    
     
+    gene_label_position = _label_position(gene_label_position)
     add_other_genes = False
     
     if not (isinstance(files, list)) and (not isinstance(files, tuple)):
@@ -618,27 +918,38 @@ def draw_linear_MT(files,
         for i, features in enumerate(genomes):
             _staus_brake = _get_mt_rect_ax(ax=ax, features=features, show_info=show_info,
                            info_fontsize=info_fontsize, show_gene_label=show_gene_label, 
-                           gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color) or _staus_brake
+                           gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color,
+                           gene_label_position=gene_label_position, show_label_lines=show_label_lines,
+                           avoid_label_overlap=avoid_label_overlap) or _staus_brake
     else:
         for i, features in enumerate(genomes):
             _staus_brake = _get_mt_rect_ax(ax=ax[i], features=features, show_info=show_info,
                             info_fontsize=info_fontsize, show_gene_label=show_gene_label,
-                            gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color) or _staus_brake
+                            gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color,
+                            gene_label_position=gene_label_position, show_label_lines=show_label_lines,
+                            avoid_label_overlap=avoid_label_overlap) or _staus_brake
         
+    # Patch artists update dataLim but do not automatically expand view limits.
+    # Compute the same coordinate range even when the tick row is hidden.
+    has_cp = any(features[0].organelle == "chloroplast" for features in genomes)
+    if has_cp:
+        step = linear_tick_step(genome_max_length)
+        upper = math.ceil(genome_max_length / step) * step
+        ticks = list(range(0, upper + step, step))
+    else:
+        ticks = list(range(0, genome_max_length + 2000, 1000))
     if show_xaxis:
         ax[-1].get_yaxis().set_visible(False)
         ax[-1].spines['left'].set_visible(False)
         ax[-1].spines['right'].set_visible(False)
         ax[-1].spines['bottom'].set_visible(False)
-        has_cp = any(features[0].organelle == "chloroplast" for features in genomes)
-        if has_cp:
-            step = linear_tick_step(genome_max_length)
-            upper = math.ceil(genome_max_length / step) * step
-            ticks = list(range(0, upper + step, step))
-        else:
-            ticks = list(range(0, genome_max_length + 2000, 1000))
         ax[-1].set_xticks(ticks, labels=ticks, **{"fontsize": xaxisfontsize})
         ax[-1].tick_params(top=True, labeltop=True, bottom=False, labelbottom=False, direction='in', pad=-20)
+
+    genome_axes = fig.axes[:len(genomes)]
+    # Include the extra space used by linear-genome break marks as well as genes.
+    right = max(1, ticks[-1], *(axis.dataLim.xmax for axis in genome_axes))
+    genome_axes[0].set_xlim(0, right)
     
     legend_elements = unique_legend(gene_legend)
 
@@ -730,6 +1041,7 @@ def draw_linear_MT_nonproportional(files,
                                    force_reoriented=False,
                                    remove_NCR = False,
                                    default_topology="circular",
+                                   show_gene_label=True,
                                   ):
     """
     Descripton:
@@ -742,6 +1054,7 @@ def draw_linear_MT_nonproportional(files,
         isfilename2species: {bool} whether filename convert to species.
         colors: {str, dict} themes such as, Chen, Tan, ogdraw, mitofish,
                             mitofish1, mitoz,  gggenes, chloroplot, grey, igv.
+        show_gene_label: {bool} whether to draw gene labels.
         gene_label_size: {int} gene label size.
         gene_label_color: {str} gene label color.
         species_label_size: {int} species name size.
@@ -815,7 +1128,8 @@ def draw_linear_MT_nonproportional(files,
             
             if feature.location.strand == 1:
                 arrow = FancyArrow(x, y+0.5, tail_length, 0, width=height, fc=feature.color, ec='black', head_width=height, head_length=head_length)
-                ax.text(x+text_offset, y+0.5, feature.name, size=gene_label_size, color=gene_label_color, ha="left", va="center",clip_on=False, clip_path=None)
+                if show_gene_label:
+                    ax.text(x+text_offset, y+0.5, feature.name, size=gene_label_size, color=gene_label_color, ha="left", va="center",clip_on=False, clip_path=None)
                 
                 if i+1 < len(features[1:]):
                     if features[1:][i+1].location.strand == -1:
@@ -824,7 +1138,8 @@ def draw_linear_MT_nonproportional(files,
                         x += get_box_param(features[1:][i].name)[2]
             elif feature.location.strand == -1:
                 arrow = FancyArrow(x, y+0.5, -tail_length, 0, width=height, fc=feature.color, ec='black', head_width=height, head_length=head_length)
-                ax.text(x-text_offset, y+0.5, feature.name, size=gene_label_size, color=gene_label_color, ha="right", va="center", clip_on=False, clip_path=None)
+                if show_gene_label:
+                    ax.text(x-text_offset, y+0.5, feature.name, size=gene_label_size, color=gene_label_color, ha="right", va="center", clip_on=False, clip_path=None)
                 if i+1 < len(features[1:]):
                     if features[1:][i+1].location.strand == -1:
                         x +=  get_box_param(features[1:][i+1].name)[2]

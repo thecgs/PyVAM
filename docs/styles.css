@@ -57,3 +57,36 @@ footer { padding:15px 30px; color:#78908c; border-top:1px solid var(--line); bac
 .render-log-panel { margin:16px 0; padding:10px 12px; border:1px solid var(--line); border-radius:7px; background:#edf1ea; }
 .render-log-panel summary { cursor:pointer; font-weight:650; }
 #render-log { max-height:200px; overflow:auto; margin:10px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; color:#315c61; font:12px/1.6 ui-monospace,monospace; }
+
+/* The preview toolbar stays beside the viewport, including in fullscreen. */
+.preview-panel { min-width:0; margin-top:20px; border:1px solid var(--line); background:var(--panel); box-shadow:var(--shadow); }
+.preview-toolbar { display:flex; flex-wrap:nowrap; overflow-x:auto; align-items:center; gap:6px; padding:10px 12px; border-bottom:1px solid var(--line); background:#edf1ea; }
+.preview-toolbar button { flex-shrink:0; width:auto; min-height:38px; padding:7px 10px; font-size:13px; cursor:pointer; }
+.preview-toolbar button:disabled { opacity:.45; cursor:not-allowed; }
+.preview-toolbar button[aria-pressed="true"] { border-color:#315c61; background:#d7ebe3; }
+.preview-toolbar button:focus-visible, .preview-panel .plot:focus-visible { outline:2px solid #315c61; outline-offset:-2px; }
+#preview-in, #preview-out { min-width:38px; font-size:19px; line-height:1; }
+#preview-scale { flex-shrink:0; min-width:57px; text-align:center; font-size:12px; font-variant-numeric:tabular-nums; }
+.preview-hint { padding:8px 12px; margin:0; font-size:12px; }
+#preview-message { margin:0; padding:0 12px; color:#a33826; font-size:13px; }
+#preview-message:empty { display:none; }
+.preview-panel .plot { display:block; place-items:normal; height:clamp(360px, 65vh, 760px); padding:0; border:0; box-shadow:none; overflow:auto; overscroll-behavior:contain; }
+.preview-panel .plot.empty { display:grid; place-items:center; }
+.preview-panel .plot.has-image { cursor:grab; touch-action:none; user-select:none; }
+.preview-panel .plot.panning { cursor:grabbing; }
+.plot-stage { display:flex; align-items:center; justify-content:center; min-width:100%; min-height:100%; }
+.preview-panel .plot .pyvam-figure { flex:none; min-width:0; max-width:none; display:block; pointer-events:none; }
+.preview-panel:fullscreen, .preview-panel.expanded { display:flex; flex-direction:column; width:100%; height:100%; margin:0; background:var(--panel); }
+.preview-panel.expanded { position:fixed; inset:0; z-index:1100; }
+.preview-panel:fullscreen .plot, .preview-panel.expanded .plot { flex:1; min-height:0; height:auto; }
+@media (max-width:800px) { .preview-toolbar { flex-wrap:wrap; padding:8px; gap:5px; }.preview-panel .plot { height:60vh; min-height:300px; }.preview-panel:fullscreen .plot,.preview-panel.expanded .plot { min-height:0; } }
+
+.preview-export { display:flex; flex-shrink:0; align-items:center; gap:8px; margin-left:auto; padding-left:12px; border-left:1px solid var(--line); }
+.preview-export label { font-size:12px; font-weight:650; }
+.preview-export select { width:auto; max-width:100%; margin:0; font-size:13px; }
+.preview-export button { width:auto; padding:9px 14px; font-size:13px; font-weight:700; border-color:#315c61; color:#fff; background:#315c61; }
+.preview-export button:disabled { opacity:.45; cursor:not-allowed; }
+.export-dpi-group { display:flex; align-items:center; gap:6px; }
+.preview-export :focus-visible { outline:2px solid #315c61; outline-offset:2px; }
+
+@media (max-width:800px) { .preview-export { flex:1 1 100%; flex-wrap:wrap; min-width:0; margin:0; padding:6px 0 0; border-left:0; } }

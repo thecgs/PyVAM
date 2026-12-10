@@ -136,7 +136,7 @@ fig, ax = pyvam.draw_circos_MT("MK804157", colors="OGDRAW", output="./figs/Fig.2
 
 ### Comparative circular maps
 
-According to a study by [Wang et al.](https://link.springer.com/article/10.1186/s40850-025-00239-x), compared with the ancestor of Stylommatophora, the mitochondrial genes of *Meghimatium pictum* exhibited multiple rearrangement events, whereas those of *Succinea arundinetorum* showed only minor differences. The [MitoFish](https://mitofish.aori.u-tokyo.ac.jp/annotation/draw) theme can be used to compare both genomes in one figure.
+According to a study by [Wang et al.](https://link.springer.com/article/10.1186/s40850-025-00239-x), compared with the ancestor of Stylommatophora, the mitochondrial genes of *Meghimatium pictum* exhibited multiple rearrangement events, whereas those of *Succinea arundinetorum* showed only minor differences. The Chen theme can be used to compare both genomes in one figure.
 
 ```python
 import pyvam
@@ -145,16 +145,16 @@ import  matplotlib.pyplot as plt
 fig, axs = plt.subplots(1, 3, figsize=(20, 20/3), subplot_kw={'projection':'polar'})
 plt.subplots_adjust(wspace=0.3)
 
-pyvam.draw_circos_MT(file="OP311642", colors="MitoFish", radius=20, gene_label_size=5, gene_label_inner=False, show_info=True, show_legend=False, axes=axs[0], info_fontsize=6)
-pyvam.draw_circos_MT(file="OP289102", colors="MitoFish", radius=20, gene_label_size=5, gene_label_inner=False, show_info=True, show_legend=False, axes=axs[1], info_fontsize=6)
-pyvam.draw_circos_MT(file="OP311642", colors="MitoFish", radius=20, gene_label_size=5, gene_label_inner=False, show_info=False,show_legend=False, show_GC_circos=False, axes=axs[2])
-pyvam.draw_circos_MT(file="OP289102", colors="MitoFish", radius=12, gene_label_size=4, show_gene_label=True,   show_info=False,show_legend=False, show_GC_circos=False, axes=axs[2])
+pyvam.draw_circos_MT(file="OP311642", colors="Chen", radius=20, GC_radius=10, gene_label_size=5, show_info=True, show_legend=False, axes=axs[0], info_fontsize=6, start='tRNA-Phe')
+pyvam.draw_circos_MT(file="OP289102", colors="Chen", radius=20, GC_radius=10, gene_label_size=5, show_info=True, show_legend=False, axes=axs[1], info_fontsize=6, start='tRNA-Phe')
+pyvam.draw_circos_MT(file="OP311642", colors="Chen", radius=20, gene_label_size=5, show_info=False,show_legend=False, show_GC_circos=False, axes=axs[2], start='tRNA-Phe')
+pyvam.draw_circos_MT(file="OP289102", colors="Chen", radius=17, gene_label_size=5, gene_label_position='inner', show_gene_label=True, show_info=False,show_legend=False, show_GC_circos=False, axes=axs[2], start='tRNA-Phe')
 
 pyvam.add_tag(axs=axs, by_row=True)
 
 axs[2].text(0.5, 0.5, s="Outer circle: Meghimatium pictum\nInner circle: Succinea arundinetorum", size=6, ha='center', va='center', style='italic')
 
-fig.savefig("./figs/Fig.3.png", bbox_inches='tight', dpi=72)
+fig.savefig("./figs/Fig.3.png", bbox_inches='tight', dpi=300)
 ```
 
 The result is shown in the figure below:
@@ -199,6 +199,36 @@ The result is shown in the figure below:
 
 <p align="center"><em>Fig. 5. Proportional linear comparison of mitochondrial gene order.</em></p>
 
+`draw_linear_MT` and `draw_circos_MT` share these label options and defaults:
+
+```python
+gene_label_position="outer"
+show_label_lines=False
+avoid_label_overlap=False
+```
+
+| `gene_label_position` | Circular map | Proportional linear map |
+|---|---|---|
+| `"outer"` | All labels outside | All labels above the gene row |
+| `"inner"` | All labels inside | All labels below the gene row |
+| `"strand"` | Positive strand outside, negative strand inside | Positive strand above, negative strand below |
+
+Only these three position values are accepted. Enable both `show_label_lines=True`
+and `avoid_label_overlap=True` to spread crowded labels while keeping their order
+and connecting them to the original genes. Linear labels move horizontally;
+circular labels move around the circle. This does not change font sizes, gene
+names, abbreviation settings, or figure dimensions. If space is insufficient,
+all labels are retained and a warning is logged.
+
+```python
+fig, ax = pyvam.draw_linear_MT(
+    "NC_000932.1",
+    gene_label_position="strand",
+    show_label_lines=True,
+    avoid_label_overlap=True,
+)
+```
+
 ### Interactive figures
 
 When analyzing large-scale mitochondrial data—including gene overlaps and the identification of intergenic regions—it is necessary to dynamically display the locations of genes. Therefore, pyVAM can also generate dynamic visualizations using Plotly.
@@ -226,43 +256,34 @@ pyvam.draw_linear_MT_interactive(files=["MK804148", "MK804158","MK804149", "MK80
 
 ## Chloroplast GenBank input
 
-Records with `/organelle="chloroplast"` or `/organelle="plastid:chloroplast"`
-are detected automatically. PyVAM emits a `ChloroplastWarning` and uses the
-2167-entry `CommonNamesDict_cp` synonym table, with standard cp gene symbols
-and the existing tRNA aliases. Inputs without a chloroplast organelle annotation
-continue to use mitochondrial naming; gene names alone do not trigger detection.
+PyVAM automatically recognizes GenBank records annotated with`/organelle="chloroplast"` or `/organelle="plastid:chloroplast"`. It reports a`ChloroplastWarning` and normalizes gene names using `CommonNamesDict_cp`, which contains 2,167 synonyms, together with the existing tRNA aliases. Detection depends on the organelle annotation, not gene names alone.
 
-Omit `colors` (or pass `colors="AUTO"`) to use the independent `OGDRAW_CP`
-palette for chloroplast records and the existing MitoFish default for other
-records. Explicit themes and custom dictionaries take precedence. The cp colors
-follow the OGDRAW functional groups, including photosystems, ATP synthase,
-NADH dehydrogenase, RubisCO, ribosomal proteins, RNAs, and ycf genes.
+Leave `colors` unset or use `colors="AUTO"` to select **OGDRAW_CP** for chloroplast records and **MitoFish** for other records. Explicit themes and custom color dictionaries take precedence. **OGDRAW_CP** groups genes by function, including photosystems, ATP synthase, NADH dehydrogenase, RubisCO, ribosomal proteins, RNAs, and ycf genes. 
+
+The example below draws the *Arabidopsis thaliana* chloroplast genome with positive-strand labels outside and negative-strand labels inside. Connected labels automatically spread along the circle to reduce overlap.
 
 ```python
-features = pyvam.get_features("chloroplast.gb")
-fig, ax = pyvam.draw_circos_MT("chloroplast.gb", output="chloroplast.png")
-# Explicitly choose the independent chloroplast theme:
-fig, ax = pyvam.draw_linear_MT("chloroplast.gb", colors="OGDRAW_CP")
+import pyvam
+
+fig, ax = pyvam.draw_circos_MT(
+    "NC_000932.1",
+    colors="OGDRAW_CP",
+    GC_circos_bin=300,
+    GC_circos_step=300,
+    GC_radius=13,
+    gene_label_position="strand",
+    show_label_lines=True,
+    avoid_label_overlap=True,
+    dpi=300,
+    output="./figs/Fig.8.png",
+)
 ```
 
-The browser starts with **MITOFISH** and selects **OGDRAW_CP** when chloroplast
-input is detected. The alignment menu adds cp genes only while **OGDRAW_CP**
-is selected; other themes show the original mt options. The detection notice
-appears below the plot. **OGDRAW_CP** also contains the mitochondrial
-OGDRAW gene colors, allowing cp and mt inputs to share one theme. Legends only
-include categories present in the plotted inputs. Row/column and width adjustments
-apply only when cp input is present; pure mt inputs retain their original layout.
-Proportional linear plots containing cp input also choose a 1/2/5-based coordinate
-step from the longest genome (for example, 20,000 bp for a 154 kb chloroplast),
-aiming for about ten intervals. Pure mt plots keep their previous tick behavior.
+Automatic overlap avoidance preserves the chosen labels, font size, and figure size. It runs only when connector lines are enabled. If space is insufficient, all labels remain visible and a warning is logged. `GC_radius` controls the GC ring position manually; the layout does not avoid the GC ring or genome gap.
 
-This selection controls nomenclature and visualization. For sequence translation,
-use an appropriate `table` explicitly or `table="auto"` when CDS `/transl_table`
-annotations are available; the legacy export fallback remains mitochondrial table 2.
+![Circular map of the Arabidopsis thaliana chloroplast genome](figs/Fig.8.png#pic_center)
 
-The cp synonyms are adapted from [SynGenes](https://github.com/luanrabelo/SynGenes/tree/stable/data%20Names/cp)
-(stable commit `86ef1ff0147bdb0385f846ed08db5370f13e2d68`); its MIT notice is
-retained alongside the dictionary in `pyvam/config.py`.
+<p align="center"><em>Fig. 8. Circular map of the Arabidopsis thaliana chloroplast genome, with labels placed by strand.</em></p>
 
 ## Themes
 
@@ -286,9 +307,9 @@ for theme, ax in zip(themes, axes):
 fig.savefig("./figs/Fig.8.png", bbox_inches='tight', dpi=72)
 ```
 
-![](figs/Fig.8.png#pic_center)
+![](figs/Fig.9.png#pic_center)
 
-<p align="center"><em>Fig. 8. Built-in visualization themes.</em></p>
+<p align="center"><em>Fig. 9. Built-in visualization themes.</em></p>
 
 ### Custom colors
 
