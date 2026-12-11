@@ -81,19 +81,13 @@ pyvam.draw_linear_MT(
 | `tidy_genbank()` | Reorient and export a normalized GenBank record. |
 | `extract_seq()` | Export the genome, CDSs, peptides, tRNAs, rRNAs, and D-loop as FASTA files. |
 
-Common options include `colors`, `start`, `force_reoriented`, `remove_NCR`, `default_topology`, `output`, and `dpi`. Run `help(pyvam.draw_circos_MT)` or `help(pyvam.tidy_genbank)` for the full signature.
+Common options include `colors`,` start`, `force_reoriented`, `remove_NCR`, `default_topology`, `output`, and `dpi`. Run `help(pyvam.draw_circos_MT)` or `help(pyvam.tidy_genbank)` for the full parameter list.
 
-For linear genomes, `start` does not rotate the sequence by default; pass `force_reoriented=True` to enable rotation explicitly. For circular genomes, `start` selects the new origin without requiring this flag.
+The default `force_reoriented=False` is intentional. Linear and circular mitochondrial genomes have different biological boundaries: a circular genome can be displayed from a new origin, whereas a linear genome has distinct physical ends. Accordingly, start selects a new origin for circular genomes, but does not rotate linear genomes unless `force_reoriented=True` is explicitly set. Before enabling forced rotation, users should understand the genome’s topology and how reorientation changes the displayed relationships between its ends.
 
-Rotation changes the coordinate origin without reversing the sequence or its strands.
-If the new origin cuts an annotation (for example, the 2 bp overlap between
-`tRNA-Glu` and the `tRNA-Phe` anchor in MK804153), PyVAM emits a
-`RotationWarning`. Coordinate-based plots retain both pieces and the overlap;
-nonproportional gene-order plots show the annotation once at its longest piece,
-so its displayed order can change. Forced rotation of a linear genome also
-warns that the original ends become adjacent in the display and a new break is
-introduced; this does not imply a physical connection or biological circularity.
-The browser app displays these warnings below the figure.
+Rotation shifts the coordinate origin without reversing the sequence or changing strand orientation. If the new origin falls within an annotation—for example, within the 2 bp overlap between `tRNA-Glu` and the `tRNA-Phe` anchor in MK804153—PyVAM emits a `RotationWarning`. Coordinate-based plots preserve both annotation fragments and their overlap. Nonproportional gene-order plots display the annotation once, at its longest fragment, which may change its apparent order.
+
+Forced rotation of a linear genome also produces a warning: the original ends become adjacent in the display, and a new break is introduced at the selected origin. This is a visualization transformation; it does not establish a physical connection between the original ends or imply that the genome is biologically circular. PyVAM Web displays these warnings below the figure.
 
 
 ## Browser app
@@ -102,7 +96,7 @@ Use **[PyVAM Web](https://thecgs.github.io/PyVAM/)** for browser-based multi-Gen
 
 ![PyVAM Web homepage](./figs/PyVAM_website.png)
 
-`docs/` contains this static GitHub Pages companion. It accepts multiple local GenBank files or NCBI accession IDs, renders circular, proportional linear, or gene-order views with PyVAM's own public drawing functions, and exports SVG, PNG, or PDF figures. Pyodide runs the renderer locally in the browser, so input sequences are not uploaded by the site. See [docs/README.md](docs/README.md) to deploy it with GitHub Pages.
+`docs/` contains this static GitHub Pages companion. It accepts multiple local GenBank files or NCBI accession IDs, renders circular, proportional linear, or gene-order views with PyVAM's own public drawing functions, and exports SVG, PDF, EPS, JPG, PNG, or TIFF figures. Pyodide runs the renderer locally in the browser, so input sequences are not uploaded by the site. See [docs/README.md](docs/README.md) to deploy it with GitHub Pages.
 
 ## Examples
 
@@ -122,7 +116,7 @@ fig, ax = pyvam.draw_circos_MT("NC_012920.1", colors="OGDRAW", output="./figs/Fi
 
 ### Partial mitochondrial assembly
 
-For mitochondrial genomes that are not closed circles (e.g., due to incomplete assembly), the circular genome map displays a gap at the upper left.
+For mitochondrial genomes that are not closed circles—for example, incomplete assemblies annotated as linear—the circular map includes a gap marking the sequence ends. The gap appears at the upper left by default. Setting start together with force_reoriented=True rotates the displayed sequence and shifts the gap accordingly, preserving the location of the original sequence ends. The gap therefore does not necessarily remain at the upper left.
 
 ```python
 import pyvam
@@ -136,7 +130,7 @@ fig, ax = pyvam.draw_circos_MT("MK804157", colors="OGDRAW", output="./figs/Fig.2
 
 ### Comparative circular maps
 
-According to a study by [Wang et al.](https://link.springer.com/article/10.1186/s40850-025-00239-x), compared with the ancestor of Stylommatophora, the mitochondrial genes of *Meghimatium pictum* exhibited multiple rearrangement events, whereas those of *Succinea arundinetorum* showed only minor differences. The Chen theme can be used to compare both genomes in one figure.
+According to a study by [Wang et al.](https://link.springer.com/article/10.1186/s40850-025-00239-x), compared with the ancestor of Stylommatophora, the mitochondrial genes of *Meghimatium pictum* exhibited multiple rearrangement events, whereas those of *Succinea arundinetorum* showed only minor differences. PyVAM can display both genomes as concentric circular maps in a single figure, as illustrated here using the `Chen` theme.
 
 ```python
 import pyvam
@@ -199,45 +193,6 @@ The result is shown in the figure below:
 
 <p align="center"><em>Fig. 5. Proportional linear comparison of mitochondrial gene order.</em></p>
 
-`draw_linear_MT` and `draw_circos_MT` share these label options, with defaults
-suited to each layout:
-
-| Option | `draw_linear_MT` | `draw_circos_MT` |
-|---|---|---|
-| `gene_label_position` | `"strand"` | `"outer"` |
-| `show_label_lines` | `False` | `True` |
-| `avoid_label_overlap` | `False` | `True` |
-| `label_gap` | `None`: 6 pt with connectors, 2 pt without | `None`: 18 pt with connectors, 2 pt without |
-
-`label_gap` sets the vertical spacing from the gene row in linear maps,
-or radial spacing from the gene edge in circular maps, with or without connectors.
-It accepts a finite non-negative number in points (1 pt = 1/72 inch). For example,
-use `label_gap=10` to set a 10 pt gap. Horizontal or angular movement during
-avoidance can make connectors longer than this gap. Omit `label_gap` or use `None` for the defaults above. With connectors hidden,
-custom values control the distance from the gene row or edge; the default stays 2 pt.
-
-| `gene_label_position` | Circular map | Proportional linear map |
-|---|---|---|
-| `"outer"` | All labels outside | All labels above the gene row |
-| `"inner"` | All labels inside | All labels below the gene row |
-| `"strand"` | Positive strand outside, negative strand inside | Positive strand above, negative strand below |
-
-Only these three position values are accepted. Enable both `show_label_lines=True`
-and `avoid_label_overlap=True` to spread crowded labels while keeping their order
-and connecting them to the original genes. Linear labels move horizontally;
-circular labels move around the circle. This does not change font sizes, gene
-names, abbreviation settings, or figure dimensions. If space is insufficient,
-all labels are retained and a warning is logged.
-
-```python
-fig, ax = pyvam.draw_linear_MT(
-    "NC_000932.1",
-    gene_label_position="strand",
-    show_label_lines=True,
-    avoid_label_overlap=True,
-)
-```
-
 ### Interactive figures
 
 When analyzing large-scale mitochondrial data—including gene overlaps and the identification of intergenic regions—it is necessary to dynamically display the locations of genes. Therefore, pyVAM can also generate dynamic visualizations using Plotly.
@@ -265,9 +220,7 @@ pyvam.draw_linear_MT_interactive(files=["MK804148", "MK804158","MK804149", "MK80
 
 ## Chloroplast GenBank input
 
-PyVAM automatically recognizes GenBank records annotated with`/organelle="chloroplast"` or `/organelle="plastid:chloroplast"`. It reports a`ChloroplastWarning` and normalizes gene names using `CommonNamesDict_cp`, which contains 2,167 synonyms, together with the existing tRNA aliases. Detection depends on the organelle annotation, not gene names alone.
-
-Leave `colors` unset or use `colors="AUTO"` to select **OGDRAW_CP** for chloroplast records and **MitoFish** for other records. Explicit themes and custom color dictionaries take precedence. **OGDRAW_CP** groups genes by function, including photosystems, ATP synthase, NADH dehydrogenase, RubisCO, ribosomal proteins, RNAs, and ycf genes. 
+PyVAM is designed primarily for animal mitochondrial genome visualization, with limited chloroplast support to help users recognize and handle chloroplast records inadvertently submitted as mitochondrial input.
 
 The example below draws the *Arabidopsis thaliana* chloroplast genome with positive-strand labels outside and negative-strand labels inside. Connected labels automatically spread along the circle to reduce overlap.
 
@@ -287,8 +240,6 @@ fig, ax = pyvam.draw_circos_MT(
     output="./figs/Fig.8.png",
 )
 ```
-
-Automatic overlap avoidance preserves the chosen labels, font size, and figure size. It runs only when connector lines are enabled. If space is insufficient, all labels remain visible and a warning is logged. `GC_radius` controls the GC ring position manually; the layout does not avoid the GC ring or genome gap.
 
 ![Circular map of the Arabidopsis thaliana chloroplast genome](figs/Fig.8.png#pic_center)
 
