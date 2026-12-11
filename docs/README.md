@@ -58,13 +58,25 @@ In proportional **Linear** mode, the same controls offer **All above**, **All be
 and **By strand: + above / − below**. Linear labels move horizontally during
 avoidance and connectors remain attached to the original gene positions.
 The controls stay in **Labels** and are hidden in **Gene order** mode.
-Both views default to `outer`, with connectors and overlap avoidance off.
+Circular defaults to `outer` with connectors and overlap avoidance on. Linear
+defaults to `strand` with both off. Switching modes restores their defaults.
 Click **Render view** to apply changes.
 
 Python callers can use `gene_label_position="outer"`, `"inner"` or `"strand"`,
 in either `draw_circos_MT` or `draw_linear_MT`. Only these three position values
-are accepted. Both functions default to `gene_label_position="outer"`,
-`show_label_lines=False`, and `avoid_label_overlap=False`.
+are accepted. Circular defaults to `gene_label_position="outer"`,
+`show_label_lines=True`, and `avoid_label_overlap=True`; Linear defaults to
+`gene_label_position="strand"`, `show_label_lines=False`, and `avoid_label_overlap=False`.
+
+**Label gap (pt)** controls the vertical gap for Linear and radial gap for Circular,
+with or without connectors. With connectors on, defaults are 6 pt (Linear) and
+18 pt (Circular); with connectors off, both default to 2 pt. Leave it empty
+for the default (`label_gap=None` in Python). The field is available whenever
+labels are shown; switching modes
+clears the field and restores the corresponding default. Python callers pass
+`label_gap=10`, for example. Values must be finite and non-negative.
+This controls spacing, not the total length of a slanted connector; it also
+applies during overlap avoidance. These controls are listed first in **Labels**.
 Use `GC_radius` (default 15), or the GC ring radius control on the webpage, to
 leave room for inside labels. GC positioning is manual, not measured automatically.
 

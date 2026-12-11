@@ -71,7 +71,7 @@ class Element {
     if (selector.includes(':checked') && !this.checked) return false;
     for (const [, id] of selector.matchAll(/#([\w-]+)/g)) if (this.attributes.id !== id) return false;
     for (const [, name] of selector.matchAll(/\.([\w-]+)/g)) if (!this.className.split(/\s+/).includes(name)) return false;
-    for (const [, name, value] of selector.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)) {
+    for (const [, name, , value] of selector.matchAll(/\[([\w-]+)(?:=(["'])(.*?)\2)?\]/g)) {
       if (!(name in this.attributes) || (value !== undefined && this.attributes[name] !== value)) return false;
     }
     return true;

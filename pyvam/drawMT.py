@@ -9,6 +9,7 @@ from matplotlib.patches import Patch, FancyArrow
 from matplotlib.lines import Line2D
 from matplotlib.colors import to_rgba
 from matplotlib.artist import Artist
+from numbers import Real
 from matplotlib.text import Text
 from matplotlib.path import Path
 from .parserGB import collapse_drawing_parts, feature_key, get_features
@@ -173,6 +174,12 @@ def _label_position(value):
     return value
 
 
+def _validate_label_gap(value):
+    if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value < 0:
+        raise ValueError("label_gap must be a finite non-negative number in points")
+    return float(value)
+
+
 def _monotone_fit(values):
     """Least-squares nondecreasing positions, pooling colliding neighbours."""
     blocks = []
@@ -286,10 +293,11 @@ class _CircularLabelLayout(Artist):
     vector/raster export without accumulating displacement from earlier draws.
     """
 
-    def __init__(self, labels, direction):
+    def __init__(self, labels, direction, label_gap):
         super().__init__()
         self.labels = labels
         self.direction = direction
+        self.label_gap = label_gap
         self._warned = False
         self.set_zorder(2.9)  # After tracks, before annotations (zorder 3).
         self.set_in_layout(False)
@@ -308,7 +316,7 @@ class _CircularLabelLayout(Artist):
             theta, edge = label.xy
             anchor = ax.transData.transform((theta, edge))
             label_radius = math.hypot(anchor[0] - centre[0], anchor[1] - centre[1])
-            label_radius += (-18 if inside else 18) * pixels_per_point
+            label_radius += (-1 if inside else 1) * self.label_gap * pixels_per_point
             # Text.get_window_extent deliberately excludes Annotation's arrow.
             # Measure unrotated, then use the rectangle's angular footprint;
             # axis-aligned bounds of rotated text would over-spread diagonals.
@@ -373,10 +381,11 @@ class _LinearLabelLayout(Artist):
     figure dimensions and sequence coordinates are never changed by the layout.
     """
 
-    def __init__(self, labels, show_lines, avoid_overlap):
+    def __init__(self, labels, show_lines, avoid_overlap, label_gap):
         super().__init__()
         self.labels = labels
         self.show_lines = show_lines
+        self.label_gap = label_gap
         self.avoid_overlap = avoid_overlap and show_lines
         self._warned = False
         self.set_zorder(2.9)
@@ -387,7 +396,7 @@ class _LinearLabelLayout(Artist):
             return
         ax = self.axes
         padding = renderer.points_to_pixels(0.75)
-        distance = renderer.points_to_pixels(6 if self.show_lines else 2)
+        distance = renderer.points_to_pixels(self.label_gap)
         fits = True
         for above in (True, False):
             items = [(label, rail) for label, side, rail in self.labels
@@ -505,6 +514,7 @@ def draw_circos_MT(file,
                    gene_label_position="outer",
                    show_label_lines=True,
                    avoid_label_overlap=True,
+                   label_gap=None,
                   ):
     """
     Descripton:
@@ -522,6 +532,7 @@ def draw_circos_MT(file,
         gene_label_size: {int} gene label fontsize.
         gene_label_position: {"outer", "inner", "strand"} label placement; default "outer".
                              "strand" puts positive-strand labels outside and negative inside.
+        label_gap: {float, None} radial label spacing in points; None selects 18 with connectors, 2 without.
         show_label_lines: {bool} draw connectors; otherwise labels sit next to gene edges. Default True.
         avoid_label_overlap: {bool} spread connected labels along the circle, preserving
                              their order, text, font size and figure size. Default True.
@@ -553,6 +564,7 @@ def draw_circos_MT(file,
         default_topology: {str} topology to use when the input record does not declare one.
     """
     gene_label_position = _label_position(gene_label_position)
+    label_gap = _validate_label_gap((18 if show_label_lines else 2) if label_gap is None else label_gap)
     if isinstance(GC_circos_bin, bool) or not isinstance(GC_circos_bin, int) or GC_circos_bin <= 0:
         raise ValueError("GC bin must be a positive integer.")
     if isinstance(GC_circos_step, bool) or not isinstance(GC_circos_step, int) or GC_circos_step <= 0:
@@ -637,7 +649,7 @@ def draw_circos_MT(file,
                 # their own gene even when radius, figure size or DPI changes.
                 screen_angle = math.pi / 2 + direction * theta
                 side = -1 if inside else 1
-                distance = 18 if show_label_lines else 2
+                distance = label_gap
                 offset = (side * distance * math.cos(screen_angle),
                           side * distance * math.sin(screen_angle))
                 rightward = math.cos(screen_angle) >= 0
@@ -685,7 +697,7 @@ def draw_circos_MT(file,
         ax.bar(x, [i*10 *GC_circos_height for i in y], width=w, bottom=GC_radius, color=GC_circos_color, linewidth=0, edgecolor='black')
 
     if avoid_label_overlap and show_label_lines and circular_labels:
-        ax.add_artist(_CircularLabelLayout(circular_labels, direction))
+        ax.add_artist(_CircularLabelLayout(circular_labels, direction, label_gap))
 
     if output!=None:
         fig.savefig(output, bbox_inches='tight', dpi=dpi)
@@ -694,13 +706,14 @@ def draw_circos_MT(file,
         return fig, ax
     return ax
  
-def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_label=True, gene_label_size=5, add_id=False, force_reoriented=False, species_label_size=10, species_label_color='black', gene_label_color='black', gene_label_position="outer", show_label_lines=False, avoid_label_overlap=False):
+def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_label=True, gene_label_size=5, add_id=False, force_reoriented=False, species_label_size=10, species_label_color='black', gene_label_color='black', gene_label_position="outer", show_label_lines=False, avoid_label_overlap=False, label_gap=None):
     height = 0.2     # gene width
     linewidth = 0.03 # genome width
     _staus_brake_tmp = False
     _staus_brake = False
     box_width = 200
     position = _label_position(gene_label_position)
+    label_gap = _validate_label_gap((6 if show_label_lines else 2) if label_gap is None else label_gap)
     labels = []
     
     for index, feature in enumerate(features):
@@ -763,7 +776,7 @@ def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_la
             labels.append((label, above, rail))
 
     if labels:
-        ax.add_artist(_LinearLabelLayout(labels, show_label_lines, avoid_label_overlap))
+        ax.add_artist(_LinearLabelLayout(labels, show_label_lines, avoid_label_overlap, label_gap))
         
     ax.get_xaxis().set_visible(False)
     ax.get_yaxis().set_visible(False)
@@ -779,13 +792,13 @@ def _get_mt_rect_ax(ax, features, show_info=True, info_fontsize=10, show_gene_la
         
     if show_info:
         if _staus_brake_tmp:
-            ax.text(genome_length+100+box_width, 0.55, s="+", ha='center', weight='bold', fontsize=info_fontsize)
-            ax.text(genome_length+100+box_width, 0.25, s="-", ha='center', weight='bold', fontsize=info_fontsize)
-            ax.text(genome_length+200+box_width, 0.47, s=str(genome_length)+'bp', ha='left', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.01 + box_width, 0.55, s="+", ha='center', weight='bold', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.01 + box_width, 0.25, s="-", ha='center', weight='bold', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.02 + box_width, 0.47, s=str(genome_length)+'bp', ha='left', fontsize=info_fontsize)
         else:
-            ax.text(genome_length+100, 0.55, s="+", ha='center', weight='bold', fontsize=info_fontsize)
-            ax.text(genome_length+100, 0.25, s="-", ha='center', weight='bold', fontsize=info_fontsize)
-            ax.text(genome_length+200, 0.47, s=str(genome_length)+'bp', ha='left', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.01, 0.55, s="+", ha='center', weight='bold', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.01, 0.25, s="-", ha='center', weight='bold', fontsize=info_fontsize)
+            ax.text(genome_length + genome_length * 0.02, 0.47, s=str(genome_length)+'bp', ha='left', fontsize=info_fontsize)
     return _staus_brake
 
 def is_othergenes(features):
@@ -831,6 +844,7 @@ def draw_linear_MT(files,
                    gene_label_position="strand",
                    show_label_lines=False,
                    avoid_label_overlap=False,
+                   label_gap=None,
                   ):
     
     """
@@ -850,6 +864,7 @@ def draw_linear_MT(files,
         gene_label_color: {str} gene label color.
         gene_label_position: {"outer", "inner", "strand"} all labels above, all below,
                              or positive above / negative below. Default "strand".
+        label_gap: {float, None} vertical label spacing in points; None selects 6 with connectors, 2 without.
         show_label_lines: {bool} connect labels to their genes; default False.
         avoid_label_overlap: {bool} spread connected labels horizontally, retaining order,
                              text, font size and figure size; default False.
@@ -879,6 +894,7 @@ def draw_linear_MT(files,
     """    
     
     gene_label_position = _label_position(gene_label_position)
+    label_gap = _validate_label_gap((6 if show_label_lines else 2) if label_gap is None else label_gap)
     add_other_genes = False
     
     if not (isinstance(files, list)) and (not isinstance(files, tuple)):
@@ -920,14 +936,14 @@ def draw_linear_MT(files,
                            info_fontsize=info_fontsize, show_gene_label=show_gene_label, 
                            gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color,
                            gene_label_position=gene_label_position, show_label_lines=show_label_lines,
-                           avoid_label_overlap=avoid_label_overlap) or _staus_brake
+                           avoid_label_overlap=avoid_label_overlap, label_gap=label_gap) or _staus_brake
     else:
         for i, features in enumerate(genomes):
             _staus_brake = _get_mt_rect_ax(ax=ax[i], features=features, show_info=show_info,
                             info_fontsize=info_fontsize, show_gene_label=show_gene_label,
                             gene_label_size=gene_label_size, gene_label_color=gene_label_color, add_id=add_id,force_reoriented=force_reoriented, species_label_size=species_label_size, species_label_color=species_label_color,
                             gene_label_position=gene_label_position, show_label_lines=show_label_lines,
-                            avoid_label_overlap=avoid_label_overlap) or _staus_brake
+                            avoid_label_overlap=avoid_label_overlap, label_gap=label_gap) or _staus_brake
         
     # Patch artists update dataLim but do not automatically expand view limits.
     # Compute the same coordinate range even when the tick row is hidden.

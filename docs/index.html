@@ -72,8 +72,6 @@
           </details>
           <details id="label-options" class="option-group">
             <summary>Labels</summary>
-            <label class="check"><input id="show-labels" type="checkbox" checked /> Show feature labels</label>
-            <label for="gene-label-size">Gene label size</label><input id="gene-label-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
             <div class="not-order-option map-label-controls">
             <label for="gene-label-position">Gene label position</label>
             <select id="gene-label-position">
@@ -82,11 +80,14 @@
               <option value="strand">By strand: + outside / − inside</option>
             </select>
             <label class="check"><input id="show-label-lines" type="checkbox" checked /> Show label connector lines</label>
+            <label for="label-gap">Label gap (pt)</label><input id="label-gap" type="number" min="0" step="0.5" placeholder="18" />
             <label class="check"><input id="avoid-label-overlap" type="checkbox" checked /> Avoid overlapping labels</label>
             <p class="muted">With connectors enabled, overlap avoidance spreads crowded labels while keeping their order, font size and names.</p>
-            <p class="muted circular-option">Without connectors, labels sit next to their gene. Adjust the GC ring radius under GC content ring to leave space for inside labels.</p>
+            <p class="muted circular-option">Label gap controls the distance from the gene edge, with or without connectors. Adjust the GC ring radius under GC content ring to leave space for inside labels.</p>
             <p class="muted linear-map-option">Labels can sit above, below, or on each strand's side of the gene row. Connectors point to the original gene positions.</p>
             </div>
+            <label class="check"><input id="show-labels" type="checkbox" checked /> Show feature labels</label>
+            <label for="gene-label-size">Gene label size</label><input id="gene-label-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
             <label class="linear-option" for="gene-label-color">Gene label colour</label><input class="linear-option hex-colour" id="gene-label-color" type="color" value="#000000" />
             <label class="linear-option" for="species-label-size">Species label size</label><input class="linear-option" id="species-label-size" type="number" min="1" max="30" step="0.5" placeholder="PyVAM default" />
             <label class="linear-option" for="species-label-color">Species label colour</label><input class="linear-option hex-colour" id="species-label-color" type="color" value="#000000" />
@@ -207,6 +208,6 @@
 
     <footer>PyVAM Web runs the bundled PyVAM renderer locally through Pyodide. GenBank files remain on your device. <a href="help.html">Help &amp; Tutorial</a> · <a href="https://github.com/thecgs/PyVAM/blob/main/LICENSE.txt" target="_blank" rel="noopener noreferrer">MIT License</a>.</footer>
     <script src="preview.js?v=20261210exports"></script>
-    <script type="module" src="app.js?v=20261210labeldefaults"></script>
+    <script type="module" src="app.js?v=20261211labelgap"></script>
   </body>
 </html>

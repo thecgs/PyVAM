@@ -308,9 +308,13 @@ test('circular rotation exposes the force control and marks changes pending', as
   assert.equal(await harness.evaluate(`document.querySelector('#show-label-lines').closest('details').getAttribute('id')`), 'label-options');
   assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').closest('details').getAttribute('id')`), 'label-options');
   assert.equal(await harness.evaluate(`document.querySelector('.map-label-controls').hidden`), false);
-  assert.equal(JSON.parse(globals.web_options).show_label_lines, false);
-  assert.equal(JSON.parse(globals.web_options).avoid_label_overlap, false);
-  await harness.evaluate(`document.querySelector('#show-label-lines').click(); document.querySelector('#avoid-label-overlap').click()`);
+  assert.equal(JSON.parse(globals.web_options).gene_label_position, 'outer');
+  assert.equal(JSON.parse(globals.web_options).show_label_lines, true);
+  assert.equal(JSON.parse(globals.web_options).avoid_label_overlap, true);
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').closest('details').getAttribute('id')`), 'label-options');
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').placeholder`), '18');
+  assert.equal(JSON.parse(globals.web_options).label_gap, null);
+  await harness.evaluate(`(() => { const input = document.querySelector('#label-gap'); input.value = '24'; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   assert.equal(globals.web_start, 'ND2');
   assert.equal(JSON.parse(globals.web_options).force_reoriented, true);
   let renders = 3;
@@ -329,6 +333,9 @@ test('circular rotation exposes the force control and marks changes pending', as
       const options = await harness.evaluate(`JSON.parse(testWorkers[0].requests.filter(r => r.type === 'render').at(-1).payload.globals.web_options)`);
       assert.equal(options.gene_label_position, position);
       assert.equal(options.show_label_lines, lines);
+      assert.equal(options.label_gap, 24);
+      assert.equal(await harness.evaluate(`document.querySelector('#label-gap').disabled`), false);
+      assert.equal(await harness.evaluate(`document.querySelector('#label-gap').placeholder`), lines ? '18' : '2');
       assert.equal(options.avoid_label_overlap, true);
       assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').disabled`), !lines);
     }
@@ -339,7 +346,16 @@ test('circular rotation exposes the force control and marks changes pending', as
   assert.equal(await harness.evaluate(`JSON.parse(testWorkers[0].requests.filter(r => r.type === 'render').at(-1).payload.globals.web_options).avoid_label_overlap`), false);
   await harness.evaluate(`document.querySelector('#show-labels').click()`);
   assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').disabled`), true);
-  await harness.evaluate(`document.querySelector('input[name="view"][value="linear"]').click(); document.querySelector('#show-labels').click(); document.querySelector('#avoid-label-overlap').click()`);
+  await harness.evaluate(`document.querySelector('input[name="view"][value="linear"]').click(); document.querySelector('#show-labels').click()`);
+  assert.equal(await harness.evaluate(`document.querySelector('#gene-label-position').value`), 'strand');
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').value`), '');
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').placeholder`), '2');
+  assert.equal(await harness.evaluate(`document.querySelector('#show-label-lines').checked`), false);
+  assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').checked`), false);
+  assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').disabled`), true);
+  await harness.evaluate(`document.querySelector('#show-label-lines').click(); document.querySelector('#avoid-label-overlap').click()`);
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').placeholder`), '6');
+  await harness.evaluate(`(() => { const input = document.querySelector('#label-gap'); input.value = '10.5'; input.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   assert.equal(await harness.evaluate(`document.querySelector('.map-label-controls').hidden`), false);
   assert.equal(await harness.evaluate(`document.querySelector('#gene-label-position option[value="outer"]').textContent`), 'All above');
   for (const position of ['outer', 'inner', 'strand']) {
@@ -356,7 +372,14 @@ test('circular rotation exposes the force control and marks changes pending', as
     assert.equal(options.gene_label_position, position);
     assert.equal(options.show_label_lines, true);
     assert.equal(options.avoid_label_overlap, true);
+    assert.equal(options.label_gap, 10.5);
   }
   await harness.evaluate(`document.querySelector('input[name="view"][value="order"]').click()`);
   assert.equal(await harness.evaluate(`document.querySelector('.map-label-controls').hidden`), true);
+  await harness.evaluate(`document.querySelector('input[name="view"][value="circular"]').click()`);
+  assert.equal(await harness.evaluate(`document.querySelector('#gene-label-position').value`), 'outer');
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').value`), '');
+  assert.equal(await harness.evaluate(`document.querySelector('#label-gap').placeholder`), '18');
+  assert.equal(await harness.evaluate(`document.querySelector('#show-label-lines').checked`), true);
+  assert.equal(await harness.evaluate(`document.querySelector('#avoid-label-overlap').checked`), true);
 });

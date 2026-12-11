@@ -199,13 +199,22 @@ The result is shown in the figure below:
 
 <p align="center"><em>Fig. 5. Proportional linear comparison of mitochondrial gene order.</em></p>
 
-`draw_linear_MT` and `draw_circos_MT` share these label options and defaults:
+`draw_linear_MT` and `draw_circos_MT` share these label options, with defaults
+suited to each layout:
 
-```python
-gene_label_position="outer"
-show_label_lines=False
-avoid_label_overlap=False
-```
+| Option | `draw_linear_MT` | `draw_circos_MT` |
+|---|---|---|
+| `gene_label_position` | `"strand"` | `"outer"` |
+| `show_label_lines` | `False` | `True` |
+| `avoid_label_overlap` | `False` | `True` |
+| `label_gap` | `None`: 6 pt with connectors, 2 pt without | `None`: 18 pt with connectors, 2 pt without |
+
+`label_gap` sets the vertical spacing from the gene row in linear maps,
+or radial spacing from the gene edge in circular maps, with or without connectors.
+It accepts a finite non-negative number in points (1 pt = 1/72 inch). For example,
+use `label_gap=10` to set a 10 pt gap. Horizontal or angular movement during
+avoidance can make connectors longer than this gap. Omit `label_gap` or use `None` for the defaults above. With connectors hidden,
+custom values control the distance from the gene row or edge; the default stays 2 pt.
 
 | `gene_label_position` | Circular map | Proportional linear map |
 |---|---|---|

@@ -7,7 +7,7 @@ const requestedSource = new URL(window.location.href).searchParams.get("runtime-
 const runtimeSource = Object.hasOwn(RUNTIME_SOURCES, requestedSource) ? requestedSource : "jsdelivr";
 const PYODIDE_URL = RUNTIME_SOURCES[runtimeSource];
 let runtimeSwitchPending = false;
-const PYVAM_SOURCE_REVISION = "20261210labeldefaults";
+const PYVAM_SOURCE_REVISION = "20261211labelgap";
 const PYVAM_FILES = ["config.py", "parserGB.py", "drawMT.py"];
 let PYVAM_VERSION = "v1.0.3";
 let PYVAM_COMMIT = "unknown";
@@ -124,6 +124,7 @@ def _pyvam_render(paths_json, view, theme, start, labels, custom_colors_json, op
                                   avoid_label_overlap=web.get("avoid_label_overlap", True),
                                   show_info=web["show_info"], direction=web["direction"],
                                   tidyname=web["tidyname"])
+            if web.get("label_gap") is not None: circos_options["label_gap"] = web["label_gap"]
             if web["gene_label_size"] is not None: circos_options["gene_label_size"] = web["gene_label_size"]
             for key in ("radius", "info_fontsize", "GC_circos_height", "GC_circos_bin", "GC_circos_step", "GC_radius"):
                 if web[key] is not None: circos_options[key] = web[key]
@@ -140,6 +141,7 @@ def _pyvam_render(paths_json, view, theme, start, labels, custom_colors_json, op
         for key in ("gene_label_size", "gene_label_color", "species_label_size", "species_label_color",
                     "info_fontsize", "xaxisfontsize", "hspace", "subplot_height_cex"):
             if web[key] is not None: linear_options[key] = web[key]
+        if web.get("label_gap") is not None: linear_options["label_gap"] = web["label_gap"]
         fig, _ = draw_linear_MT(paths, **linear_options)
     else:
         order_options = dict(options, gene_label_size=web["gene_label_size"] if web["gene_label_size"] is not None else 9,
@@ -634,6 +636,7 @@ function webOptions() {
     radius: optionalNumber("#circos-radius"),
     gene_label_position: $("#gene-label-position").value,
     show_label_lines: $("#show-label-lines").checked,
+    label_gap: optionalNumber("#label-gap"),
     avoid_label_overlap: $("#avoid-label-overlap").checked,
     show_info: $("#show-info").checked,
     info_fontsize: optionalNumber("#info-fontsize") ?? (circular ? 9 : null),
@@ -661,9 +664,12 @@ function updateViewOptions() {
       $("#show-label-lines").checked = circular;
       $("#avoid-label-overlap").checked = circular;
       $("#gene-label-position").value = circular ? "outer" : "strand";
+      $("#label-gap").value = "";
     }
     previousView = view;
   }
+  $("#label-gap").placeholder = $("#show-label-lines").checked ? (view === "circular" ? "18" : "6") : "2";
+  $("#label-gap").disabled = view === "order" || !el.labels.checked;
   $("#avoid-label-overlap").disabled = view === "order" || !el.labels.checked || !$("#show-label-lines").checked;
   $("#gene-label-position option[value='outer']").textContent = view === "linear" ? "All above" : "All outside";
   $("#gene-label-position option[value='inner']").textContent = view === "linear" ? "All below" : "All inside";

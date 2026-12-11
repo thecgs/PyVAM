@@ -209,7 +209,7 @@ def test_real_web_runtime_circular_layout(dense_genome, tmp_path, avoid):
     options.update(isfilename2species=False, abbr=False, add_id=False, remove_ncr=False,
                    force_reoriented=False, show_legend=False, show_gc_circos=False,
                    show_info=False, gene_label_position="strand", show_label_lines=True,
-                   avoid_label_overlap=avoid, direction=-1, tidyname=False, gene_label_size=8)
+                   avoid_label_overlap=avoid, direction=-1, tidyname=False, gene_label_size=8, label_gap=24)
     try:
         svg = namespace["pyvam_render"](json.dumps([str(dense_genome)]), "circular", "MITOFISH",
                                         "", True, "{}", json.dumps(options))
@@ -220,7 +220,7 @@ def test_real_web_runtime_circular_layout(dense_genome, tmp_path, avoid):
         if avoid:
             assert_separated(ax)
         else:
-            assert all(math.hypot(*label.get_position()) == pytest.approx(18) for label in ax.texts)
+            assert all(math.hypot(*label.get_position()) == pytest.approx(24) for label in ax.texts)
         assert base64.b64decode(namespace["pyvam_export"]("png", 150)).startswith(b"\x89PNG")
         assert len(ax.texts) == 32
     finally:

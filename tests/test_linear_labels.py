@@ -48,11 +48,14 @@ def assert_separated(ax):
             assert not any(path.intersects_bbox(box, filled=False) for box in boxes)
 
 
-@pytest.mark.parametrize("draw", [draw_circos_MT, draw_linear_MT])
-def test_label_defaults_and_no_aliases(draw):
+@pytest.mark.parametrize("draw,position,lines,avoid", [
+    (draw_circos_MT, "outer", True, True),
+    (draw_linear_MT, "strand", False, False),
+])
+def test_label_defaults_and_no_aliases(draw, position, lines, avoid):
     signature = inspect.signature(draw)
-    for name, default in dict(gene_label_position="outer", show_label_lines=False,
-                              avoid_label_overlap=False).items():
+    for name, default in dict(gene_label_position=position, show_label_lines=lines,
+                              avoid_label_overlap=avoid).items():
         assert signature.parameters[name].default == default
     for invalid in ("outside", "inside", "unknown", None):
         with pytest.raises(ValueError, match="gene_label_position"):
@@ -106,7 +109,9 @@ def test_linear_multirow_exports_and_hidden_labels(linear_genome, xaxis):
         fig, _ = draw_linear_MT([linear_genome] * 3, gene_label_position="strand",
                                 show_label_lines=True, avoid_label_overlap=True,
                                 show_gene_label=visible, show_xaxis=xaxis, show_info=False,
-                                show_legend=False)
+                                # Row spacing is caller-controlled; this test
+                                # exercises export with room for vertical text.
+                                subplot_height_cex=2.5, show_legend=False)
         try:
             fig.canvas.draw()
             for ax in fig.axes[:3]:
@@ -156,7 +161,7 @@ def test_web_runtime_passes_linear_label_options(linear_genome, tmp_path, positi
     options.update(isfilename2species=False, abbr=False, add_id=False, remove_ncr=False,
                    force_reoriented=False, show_legend=False, show_info=False, show_xaxis=False,
                    gene_label_position=position, show_label_lines=True, avoid_label_overlap=True,
-                   tidyname=False, gene_label_size=8, gene_label_color="purple")
+                   tidyname=False, gene_label_size=8, gene_label_color="purple", label_gap=11.5)
     try:
         encoded = namespace["pyvam_render"](json.dumps([str(linear_genome)]), "linear", "MITOFISH",
                                             "", True, "{}", json.dumps(options))
@@ -165,6 +170,12 @@ def test_web_runtime_passes_linear_label_options(linear_genome, tmp_path, positi
         fig.canvas.draw()
         assert_separated(fig.axes[0])
         labels = gene_labels(fig.axes[0])
+        for label in labels:
+            point = label.get_transform().transform(label.get_position())
+            above = label.get_va() == "bottom"
+            rail = 0.68 if above else 0.25
+            distance = point[1] - fig.axes[0].transData.transform((label.xy[0], rail))[1]
+            assert distance == pytest.approx((1 if above else -1) * 11.5 * fig.dpi / 72)
         assert all(label.arrow_patch is not None for label in labels)
         assert {label.get_va() for label in labels} == ({"top", "bottom"} if position == "strand" else
                                                        {"bottom" if position == "outer" else "top"})
