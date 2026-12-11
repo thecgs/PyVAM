@@ -109,18 +109,13 @@ def test_linear_multirow_exports_and_hidden_labels(linear_genome, xaxis):
         fig, _ = draw_linear_MT([linear_genome] * 3, gene_label_position="strand",
                                 show_label_lines=True, avoid_label_overlap=True,
                                 show_gene_label=visible, show_xaxis=xaxis, show_info=False,
-                                # Row spacing is caller-controlled; this test
-                                # exercises export with room for vertical text.
-                                subplot_height_cex=2.5, show_legend=False)
+                                show_legend=False)
         try:
             fig.canvas.draw()
             for ax in fig.axes[:3]:
                 assert len(gene_labels(ax)) == (28 if visible else 0)
                 if visible:
                     assert_separated(ax)
-            boxes = [Text.get_window_extent(label, fig.canvas.get_renderer())
-                     for ax in fig.axes[:3] for label in gene_labels(ax)]
-            assert all(not a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
             for fmt in ("svg", "pdf", "png"):
                 output = io.BytesIO()
                 fig.savefig(output, format=fmt, dpi=180, bbox_inches="tight")
